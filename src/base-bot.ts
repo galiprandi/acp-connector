@@ -765,6 +765,20 @@ export abstract class BaseBot implements PlatformBot {
     ];
   }
 
+  /**
+   * Cancel any pending permission request: resolves the agent's
+   * session/request_permission RPC as cancelled. Without this, a turn
+   * waiting on a button nobody clicks never ends — and since the agent
+   * is blocked on OUR response, session/cancel alone can't unblock it.
+   * Returns true when there was a pending request.
+   */
+  protected _cancelPendingPermission(): boolean {
+    if (!this.permissionPending) return false;
+    this.permissionPending.resolve({ outcome: { outcome: 'cancelled' } });
+    this.permissionPending = null;
+    return true;
+  }
+
   setMediaHandler(handler: MediaHandler): void {
     this.mediaHandler = handler;
   }
@@ -972,6 +986,10 @@ export abstract class BaseBot implements PlatformBot {
       onComplete(this.streamBuffer, errorMsg);
     }
 
+    // A permission outliving its turn can never be legitimately answered
+    // — the agent already moved on. Resolve it so neither the promise
+    // nor the buttons linger.
+    this._cancelPendingPermission();
     this._stopTypingLoop();
     this.busy = false;
     this.currentMessageId = null;

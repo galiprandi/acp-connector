@@ -372,6 +372,7 @@ export class DiscordBot extends BaseBot {
         return true;
       }
       try {
+        this._cancelPendingPermission();
         await this.acp.cancel();
         this.queue = [];
         await this.transport.send(cid, '⏹ Stopped.');

@@ -545,6 +545,32 @@ describe('BridgeBot', () => {
     expect(mockT.send).toHaveBeenCalledWith(123, '⏹ Stopped.');
   });
 
+  it('/stop resolves a pending permission as cancelled', async () => {
+    const { bot, acp } = createBot({ agentCmd: 'acp-agent serve' });
+    await bot.start();
+    acp.nextUpdate.mockReturnValue(new Promise(() => {})); // never resolves
+    const handler = onMessage;
+    await handler({ chat: { id: 123 }, text: 'long task' });
+    await vi.waitFor(() => expect(bot.busy).toBe(true));
+
+    // Agent asks for permission mid-turn and nobody clicks the buttons.
+    bot.currentChannelId = 123;
+    const permissionPromise = bot._handlePermission({
+      options: [
+        { kind: 'allow', optionId: 'opt_allow' },
+        { kind: 'reject', optionId: 'opt_reject' },
+      ],
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(bot.permissionPending).not.toBeNull();
+
+    await handler({ chat: { id: 123 }, text: '/stop' });
+
+    const result = await permissionPromise;
+    expect(result.outcome.outcome).toBe('cancelled');
+    expect(bot.permissionPending).toBeNull();
+  });
+
   it('/stop clears the queue', async () => {
     const { bot, acp } = createBot();
     await bot.start();
