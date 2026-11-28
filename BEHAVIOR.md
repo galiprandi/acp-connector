@@ -727,6 +727,12 @@
 ## Module: audit log
 - appends JSONL entries to audit.log next to state.json
 
+## Module: proc process-group management
+- escalates to SIGKILL when the process ignores SIGTERM
+- kills the whole process group including grandchildren
+- returns promptly for an already-dead process group
+- terminateProc resolves once the group is empty
+
 ## Module: parseWhichOutput
 - handles multi-line `where` output (Windows)
 - returns null for empty or whitespace-only output
