@@ -588,21 +588,108 @@ describe('BridgeBot', () => {
     await bot.start();
     const handler = onMessage;
     await handler({ chat: { id: 123 }, text: '/stop' });
-    expect(mockT.send).toHaveBeenCalledWith(123, 'Nothing to stop.');
+    expect(mockT.send).toHaveBeenCalledWith(123, 'Nothing to stop.', expect.anything());
     expect(acp.cancel).not.toHaveBeenCalled();
   });
 
-  it('/stop when busy cancels the agent', async () => {
+  it('/stop when busy requests cancellation, confirms when the turn ends', async () => {
     const { bot, acp } = createBot();
     await bot.start();
-    // Start a prompt to make the bot busy
-    acp.nextUpdate.mockReturnValue(new Promise(() => {})); // never resolves
+    let releaseTurn: (v: MockAcpUpdate) => void = () => {};
+    acp.nextUpdate.mockReturnValue(
+      new Promise((r) => {
+        releaseTurn = r;
+      })
+    );
     const handler = onMessage;
     await handler({ chat: { id: 123 }, text: 'long task' });
     await vi.waitFor(() => expect(bot.busy).toBe(true));
     await handler({ chat: { id: 123 }, text: '/stop' });
     expect(acp.cancel).toHaveBeenCalled();
-    expect(mockT.send).toHaveBeenCalledWith(123, '⏹ Stopped.');
+    // Immediate feedback is a request, not a confirmation
+    expect(mockT.send).toHaveBeenCalledWith(
+      123,
+      expect.stringContaining('Stop requested'),
+      expect.anything()
+    );
+    expect(mockT.send).not.toHaveBeenCalledWith(123, '⏹ Stopped.', expect.anything());
+
+    releaseTurn({ kind: 'stop', stopReason: 'cancelled' });
+    await vi.waitFor(() => expect(bot.busy).toBe(false));
+    expect(mockT.send).toHaveBeenCalledWith(123, '⏹ Stopped.', expect.anything());
+  });
+
+  it('/stop twice does not cancel twice', async () => {
+    const { bot, acp } = createBot();
+    await bot.start();
+    acp.nextUpdate.mockReturnValue(new Promise(() => {}));
+    const handler = onMessage;
+    await handler({ chat: { id: 123 }, text: 'long task' });
+    await vi.waitFor(() => expect(bot.busy).toBe(true));
+    await handler({ chat: { id: 123 }, text: '/stop' });
+    await handler({ chat: { id: 123 }, text: '/stop' });
+    expect(acp.cancel).toHaveBeenCalledTimes(1);
+    expect(mockT.send).toHaveBeenCalledWith(
+      123,
+      expect.stringContaining('Already stopping'),
+      expect.anything()
+    );
+  });
+
+  it('/stop escalates to agent restart when the turn ignores cancellation', async () => {
+    const { bot, acp } = createBot({ cancelTimeoutMs: 1000 });
+    await bot.start();
+    let rejectTurn: (e: Error) => void = () => {};
+    acp.nextUpdate.mockReturnValue(
+      new Promise((_r, rej) => {
+        rejectTurn = rej;
+      })
+    );
+    const handler = onMessage;
+    await handler({ chat: { id: 123 }, text: 'long task' });
+    await vi.waitFor(() => expect(bot.busy).toBe(true));
+    await handler({ chat: { id: 123 }, text: '/stop' });
+    expect(acp.restart).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(1100);
+
+    expect(acp.restart).toHaveBeenCalled();
+    expect(mockT.send).toHaveBeenCalledWith(
+      123,
+      expect.stringContaining('not stopping'),
+      expect.anything()
+    );
+
+    // The restart kills the process — the pending turn unwinds with an
+    // error, which must NOT surface as a failure: the user asked for this.
+    rejectTurn(new Error('Active session disposed'));
+    await vi.waitFor(() => expect(bot.busy).toBe(false));
+    expect(mockT.send).toHaveBeenCalledWith(123, '⏹ Stopped.', expect.anything());
+    expect(mockT.send).not.toHaveBeenCalledWith(
+      123,
+      expect.stringContaining('Error: Active session disposed'),
+      expect.anything()
+    );
+  });
+
+  it('/stop does not escalate when the turn ends in time', async () => {
+    const { bot, acp } = createBot({ cancelTimeoutMs: 1000 });
+    await bot.start();
+    let releaseTurn: (v: MockAcpUpdate) => void = () => {};
+    acp.nextUpdate.mockReturnValue(
+      new Promise((r) => {
+        releaseTurn = r;
+      })
+    );
+    const handler = onMessage;
+    await handler({ chat: { id: 123 }, text: 'long task' });
+    await vi.waitFor(() => expect(bot.busy).toBe(true));
+    await handler({ chat: { id: 123 }, text: '/stop' });
+    releaseTurn({ kind: 'stop', stopReason: 'cancelled' });
+    await vi.waitFor(() => expect(bot.busy).toBe(false));
+
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(acp.restart).not.toHaveBeenCalled();
   });
 
   it('/stop resolves a pending permission as cancelled', async () => {
@@ -655,7 +742,11 @@ describe('BridgeBot', () => {
     await handler({ chat: { id: 123 }, text: 'task' });
     await vi.waitFor(() => expect(bot.busy).toBe(true));
     await handler({ chat: { id: 123 }, text: '/stop' });
-    expect(mockT.send).toHaveBeenCalledWith(123, 'Stop failed: agent unreachable');
+    expect(mockT.send).toHaveBeenCalledWith(
+      123,
+      'Stop failed: agent unreachable',
+      expect.anything()
+    );
   });
 
   it('/new when idle creates new session', async () => {

@@ -164,6 +164,37 @@ describe.skipIf(!RUN)('e2e agent matrix', () => {
         expect(text).toContain('Nothing to stop');
       });
 
+      it('/stop during a long prompt cancels and the bot recovers', async (ctx) => {
+        const c = cell(spec.id);
+        if (!c.rt) return ctx.skip();
+        if (!c.rt.promptCapable) return ctx.skip();
+        const bot = c.rt.bot;
+        bot.drain();
+        // A prompt long enough to still be running when /stop arrives.
+        const pending = bot
+          .prompt('Count from 1 to 500, one number per line, no commentary', 120_000)
+          .catch(() => 'cancelled');
+        for (let i = 0; i < 200 && !bot.busy; i++) await new Promise((r) => setTimeout(r, 100));
+        expect(bot.busy).toBe(true);
+
+        // cmd() drains captured messages — read the command's own output.
+        const stopOut = await bot.cmd('/stop');
+        expect(stopOut.map((m) => m.text ?? '').join('\n')).toContain('Stop requested');
+
+        // However it ends (cooperative cancel or escalation), the turn
+        // must settle, confirm the stop, and free the queue.
+        await pending;
+        // busy flips before the confirmation send — wait for the message
+        // itself, not just the flag.
+        for (let i = 0; i < 600 && !bot.transcript().includes('⏹ Stopped.'); i++)
+          await new Promise((r) => setTimeout(r, 100));
+        expect(bot.busy).toBe(false);
+        expect(bot.transcript()).toContain('⏹ Stopped.');
+
+        const res = await bot.prompt('Reply with exactly: MATRIX_OK', 90_000);
+        expect(res).toContain('MATRIX_OK');
+      }, 240_000);
+
       it('/help lists the unified command surface', async (ctx) => {
         const c = cell(spec.id);
         if (!c.rt) return ctx.skip();

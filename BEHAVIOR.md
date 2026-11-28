@@ -292,6 +292,9 @@
 - ignores thoughts when showThoughts=false
 - keeps typing while busy (interval resend)
 - notifyAgentExit sends a reconnect button to allowed chats
+- permission answered in time does not auto-cancel
+- permission never times out when timeout is disabled
+- permission request auto-cancels after the timeout
 - prefixes DM prompts with [Telegram] SenderName:
 - prefixes group prompts with [Telegram/Chat] Sender: keeping sender vs destination
 - queues and forwards text to ACP

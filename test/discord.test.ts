@@ -442,14 +442,24 @@ describe('DiscordBot', () => {
     expect(acp.cancel).not.toHaveBeenCalled();
   });
 
-  it('/stop when busy cancels the agent', async () => {
+  it('/stop when busy requests cancellation, confirms when the turn ends', async () => {
     const { bot, acp } = createBot();
     await bot.start();
-    acp.nextUpdate.mockReturnValue(new Promise(() => {}));
+    let releaseTurn: (v: { kind: string; stopReason: string }) => void = () => {};
+    acp.nextUpdate.mockReturnValue(
+      new Promise((r) => {
+        releaseTurn = r;
+      })
+    );
     await dcMessage(bot, makeMessage('123', 'long task'));
     await vi.waitFor(() => expect(bot.busy).toBe(true));
     await dcMessage(bot, makeMessage('123', '/stop'));
     expect(acp.cancel).toHaveBeenCalled();
+    expect(mockChannel.send).toHaveBeenCalledWith({ content: '⏳ Stop requested…' });
+    expect(mockChannel.send).not.toHaveBeenCalledWith({ content: '⏹ Stopped.' });
+
+    releaseTurn({ kind: 'stop', stopReason: 'cancelled' });
+    await vi.waitFor(() => expect(bot.busy).toBe(false));
     expect(mockChannel.send).toHaveBeenCalledWith({ content: '⏹ Stopped.' });
   });
 

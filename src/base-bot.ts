@@ -48,6 +48,12 @@ export interface BaseBotOpts {
   networkSummary?: () => string | null;
   /** Auto-cancel unanswered permission requests after this many ms (0 = never). */
   permissionTimeoutMs?: number;
+  /**
+   * Ms to wait for the agent to honor session/cancel before restarting
+   * the process (default 30_000). The turn not settling means the agent
+   * is stuck — the bridge owns the child process and can escalate.
+   */
+  cancelTimeoutMs?: number;
 }
 
 export interface QueueItem {
@@ -122,6 +128,10 @@ export abstract class BaseBot implements PlatformBot {
   protected webhooks: WebhookEmitter | null = null;
   /** Auto-cancel window for unanswered permission requests (0 = never). */
   protected permissionTimeoutMs: number;
+  /** Ms before an ignored cancellation escalates to an agent restart. */
+  protected cancelTimeoutMs: number;
+  /** Active cancellation: set by /stop, cleared when the turn settles. */
+  protected cancelState: { requestedAt: number; timer: NodeJS.Timeout } | null;
   /** Most recent prompt-processing failure — surfaced by /status. */
   private lastError: { message: string; at: number } | null;
   /** Transport health for /status — subclasses with a transport override it. */
@@ -151,6 +161,7 @@ export abstract class BaseBot implements PlatformBot {
     jobsSummary,
     networkSummary,
     permissionTimeoutMs,
+    cancelTimeoutMs,
   }: BaseBotOpts) {
     this.acp = acp;
     this.agentCmd = agentCmd;
@@ -185,6 +196,8 @@ export abstract class BaseBot implements PlatformBot {
     this.networkSummary = networkSummary;
     this.lastError = null;
     this.permissionTimeoutMs = permissionTimeoutMs ?? 10 * 60_000;
+    this.cancelTimeoutMs = cancelTimeoutMs ?? 30_000;
+    this.cancelState = null;
   }
 
   abstract start(): Promise<void>;
@@ -774,6 +787,73 @@ export abstract class BaseBot implements PlatformBot {
   }
 
   /**
+   * Shared /stop implementation. Cancellation is a state machine, not a
+   * fire-and-forget notification:
+   *   1. resolve pending permissions — they block the agent on OUR rpc
+   *   2. send session/cancel and tell the user it's requested, not done
+   *   3. the turn settling (any stopReason) confirms with "⏹ Stopped."
+   *   4. cancelTimeoutMs without a settlement escalates to an agent
+   *      restart — the bridge owns the child process and a turn that
+   *      ignores cancellation would otherwise hang the queue forever.
+   */
+  protected async _handleStopCommand(channelId: string | number): Promise<boolean> {
+    if (!this.busy) {
+      await this.sendMessage(channelId, 'Nothing to stop.');
+      return true;
+    }
+    if (this.cancelState) {
+      await this.sendMessage(channelId, '⏳ Already stopping…');
+      return true;
+    }
+    try {
+      this._cancelPendingPermission();
+      await this.acp.cancel();
+    } catch (err) {
+      await this.sendMessage(channelId, `Stop failed: ${(err as Error).message}`);
+      return true;
+    }
+    this.queue = [];
+    this.cancelState = {
+      requestedAt: Date.now(),
+      timer: this._armCancelEscalation(channelId),
+    };
+    await this.sendMessage(channelId, '⏳ Stop requested…');
+    this._emit('prompt.cancel_requested', {}, channelId);
+    log.info('⏳ stop requested');
+    return true;
+  }
+
+  private _armCancelEscalation(channelId: string | number): NodeJS.Timeout {
+    const timer = setTimeout(() => {
+      void this._escalateCancel(channelId).catch((err) => {
+        log.error('cancel escalation failed:', (err as Error).message);
+      });
+    }, this.cancelTimeoutMs);
+    timer.unref?.();
+    return timer;
+  }
+
+  /**
+   * The agent ignored session/cancel — restart the process. Killing the
+   * process group closes stdout, the SDK rejects the pending prompt and
+   * the turn unwinds through the error path, which the cancel state then
+   * reports as the requested stop rather than a failure.
+   */
+  protected async _escalateCancel(channelId: string | number): Promise<void> {
+    if (!this.cancelState || !this.busy) return;
+    log.warn('⚠️ agent ignored cancellation — restarting the process');
+    await this.sendMessage(channelId, '⚠️ Agent is not stopping — restarting it…').catch(() => {});
+    try {
+      await this.acp.restart();
+    } catch (err) {
+      log.error('cancel escalation restart failed:', (err as Error).message);
+      await this.sendMessage(channelId, `⚠️ Agent restart failed: ${(err as Error).message}`).catch(
+        () => {}
+      );
+    }
+  }
+
+  /**
    * Cancel any pending permission request: resolves the agent's
    * session/request_permission RPC as cancelled. Without this, a turn
    * waiting on a button nobody clicks never ends — and since the agent
@@ -1000,14 +1080,19 @@ export abstract class BaseBot implements PlatformBot {
       );
     } catch (err) {
       errorMsg = (err as Error).message;
-      this.lastError = { message: errorMsg, at: Date.now() };
       this._emit(
         'prompt.error',
         { text, error: errorMsg, durationMs: Date.now() - startedAtMs },
         channelId,
         item.source
       );
-      await this._sendPlain(`Error: ${errorMsg}`);
+      // When a stop is in flight, the error is almost always the artifact
+      // of our own escalation (session disposed, connection closed) — the
+      // user asked for exactly this. Report the stop, not a failure.
+      if (!this.cancelState) {
+        this.lastError = { message: errorMsg, at: Date.now() };
+        await this._sendPlain(`Error: ${errorMsg}`);
+      }
     }
 
     if (onComplete) {
@@ -1022,6 +1107,17 @@ export abstract class BaseBot implements PlatformBot {
     this.busy = false;
     this.currentMessageId = null;
     this.streamBuffer = '';
+
+    // The turn settled with a stop in flight — this is the earliest
+    // moment "Stopped" is true, however it ended (cancelled, error,
+    // escalation restart). Only now is the queue actually usable again.
+    if (this.cancelState) {
+      clearTimeout(this.cancelState.timer);
+      this.cancelState = null;
+      this._emit('prompt.cancelled', {}, channelId, item.source);
+      await this.sendMessage(channelId, '⏹ Stopped.').catch(() => {});
+    }
+
     this._processQueue();
   }
 

@@ -38,6 +38,8 @@ interface DiscordBotOpts {
   networkSummary?: () => string | null;
   /** Auto-cancel unanswered permission requests after this many ms (0 = never). */
   permissionTimeoutMs?: number;
+  /** Ms before an ignored cancellation escalates to an agent restart. */
+  cancelTimeoutMs?: number;
 }
 
 export class DiscordBot extends BaseBot {
@@ -68,6 +70,7 @@ export class DiscordBot extends BaseBot {
     jobsSummary,
     networkSummary,
     permissionTimeoutMs,
+    cancelTimeoutMs,
   }: DiscordBotOpts) {
     super({
       acp,
@@ -87,6 +90,7 @@ export class DiscordBot extends BaseBot {
       jobsSummary,
       networkSummary,
       permissionTimeoutMs,
+      cancelTimeoutMs,
     });
     this.allowedChannelIds = new Set(allowedChannelIds);
     this.allowedUserIds = new Set(allowedUserIds);
@@ -370,23 +374,7 @@ export class DiscordBot extends BaseBot {
     if (await this._handleSessionCommand(text, channelId)) return true;
 
     const cid = String(channelId);
-    if (text === '/stop') {
-      if (!this.busy) {
-        await this.transport.send(cid, 'Nothing to stop.');
-        return true;
-      }
-      try {
-        this._cancelPendingPermission();
-        await this.acp.cancel();
-        this.queue = [];
-        await this.transport.send(cid, '⏹ Stopped.');
-        this._emit('prompt.cancelled', {}, channelId);
-        log.info('⏹ stop requested');
-      } catch (err) {
-        await this.transport.send(cid, `Stop failed: ${(err as Error).message}`);
-      }
-      return true;
-    }
+    if (text === '/stop') return this._handleStopCommand(cid);
 
     if (text !== '/start' && text !== '/help') return false;
     await this.sendMessage(

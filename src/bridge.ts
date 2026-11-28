@@ -254,6 +254,8 @@ export async function run(): Promise<void> {
         config.permissionTimeoutMinutes === undefined
           ? undefined
           : config.permissionTimeoutMinutes * 60_000,
+      cancelTimeoutMs:
+        config.cancelTimeoutSeconds === undefined ? undefined : config.cancelTimeoutSeconds * 1000,
       logPreviewLength: config.logPreviewLength,
       aliases: aliasDir,
       timezone: config.timezone,
@@ -280,6 +282,8 @@ export async function run(): Promise<void> {
         config.permissionTimeoutMinutes === undefined
           ? undefined
           : config.permissionTimeoutMinutes * 60_000,
+      cancelTimeoutMs:
+        config.cancelTimeoutSeconds === undefined ? undefined : config.cancelTimeoutSeconds * 1000,
       logPreviewLength: config.logPreviewLength,
       aliases: aliasDir,
       timezone: config.timezone,

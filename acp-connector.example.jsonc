@@ -73,6 +73,11 @@
   // Set to 0 to disable (not recommended).
   "permissionTimeoutMinutes": 10,
 
+  // Seconds to wait for the agent to honor /stop before restarting the
+  // agent process (default: 30). A turn that ignores session/cancel would
+  // otherwise hold the busy flag — and the whole queue — forever.
+  "cancelTimeoutSeconds": 30,
+
   // Log level: "error" | "warn" | "info" | "debug" (default: "info")
   "logLevel": "info",
 

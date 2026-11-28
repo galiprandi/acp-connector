@@ -185,6 +185,12 @@ export interface BridgeConfig {
    * nobody will click hangs the turn forever.
    */
   permissionTimeoutMinutes?: number;
+  /**
+   * Seconds to wait for the agent to honor /stop before the bridge
+   * restarts the agent process (default 30). A turn that ignores
+   * session/cancel would otherwise hold the busy flag forever.
+   */
+  cancelTimeoutSeconds?: number;
   logLevel?: LogLevel;
   /** Max chars of chat/agent previews written to the log (default 150). */
   logPreviewLength?: number;

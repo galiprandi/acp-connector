@@ -82,7 +82,8 @@ the header (constant-time compare). Same scheme as GitHub webhooks.
 | `prompt.started` | `text` | A queued prompt starts processing |
 | `prompt.completed` | `text`, `response`, `stopReason`, `durationMs` | Turn finished — `response` is the final text |
 | `prompt.error` | `text`, `error`, `durationMs` | Prompt processing threw |
-| `prompt.cancelled` | — | `/stop` cancelled the active turn |
+| `prompt.cancel_requested` | — | `/stop` was issued — cancellation requested, not yet confirmed |
+| `prompt.cancelled` | — | the turn actually settled after `/stop` (queue usable again) |
 | `permission.request` | `toolCall`, `options[]` (`optionId`/`name`/`kind`) | Agent asked for a permission decision |
 | `permission.decision` | `toolCall`, `outcome` (`outcome`, `optionId?`) | The request resolved (selected/cancelled) |
 | `job.fired` | `id`, `name`, `managed`, `trigger`, `prompt`, `chatId` | A job delivered its prompt (once/cron/manual-run) |

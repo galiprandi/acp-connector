@@ -24,6 +24,8 @@ interface SentMessage {
  */
 export class MatrixBot extends BaseBot {
   readonly sent: SentMessage[] = [];
+  /** Everything ever captured — drain() does not touch this. */
+  readonly history: SentMessage[] = [];
   private nextMessageId = 1;
   readonly stateDir: string;
   readonly store: StateStore;
@@ -67,9 +69,14 @@ export class MatrixBot extends BaseBot {
     this.jobsSummary = () => this.jobs.summary();
   }
 
-  /** All captured text for a chat, concatenated — for assertions. */
+  /**
+   * All captured text for a chat since boot, concatenated — immune to
+   * cmd()/drain() isolation, so asynchronous confirmations (e.g. the
+   * "⏹ Stopped." that lands after /stop's own output was drained) are
+   * still visible.
+   */
   transcript(chatId: string | number = CHAT_ID): string {
-    return this.sent
+    return this.history
       .filter((m) => m.chatId === undefined || m.chatId === chatId)
       .map((m) => m.text ?? '')
       .join('\n');
@@ -124,20 +131,7 @@ export class MatrixBot extends BaseBot {
 
   protected async _handleBuiltinCommand(text: string, chatId: string | number): Promise<boolean> {
     if (await this._handleSessionCommand(text, chatId)) return true;
-    if (text === '/stop') {
-      if (!this.busy) {
-        await this.sendMessage(chatId, 'Nothing to stop.');
-        return true;
-      }
-      try {
-        await this.acp.cancel();
-        this.queue = [];
-        await this.sendMessage(chatId, '⏹ Stopped.');
-      } catch (err) {
-        await this.sendMessage(chatId, `Stop failed: ${(err as Error).message}`);
-      }
-      return true;
-    }
+    if (text === '/stop') return this._handleStopCommand(chatId);
     if (text === '/start' || text === '/help') {
       await this.sendMessage(
         chatId,
@@ -164,25 +158,30 @@ export class MatrixBot extends BaseBot {
   ): Promise<{ messageId: number | string } | undefined> {
     const messageId = this.nextMessageId++;
     this.sent.push({ kind: 'send', chatId, text, messageId });
+    this.history.push(this.sent[this.sent.length - 1]);
     return { messageId };
   }
 
   protected async _sendNewMessage(text: string): Promise<{ messageId: number | string }> {
     const messageId = this.nextMessageId++;
     this.sent.push({ kind: 'new', text, messageId });
+    this.history.push(this.sent[this.sent.length - 1]);
     return { messageId };
   }
 
   protected async _editMessage(messageId: number | string, text: string): Promise<void> {
     this.sent.push({ kind: 'edit', text, messageId });
+    this.history.push(this.sent[this.sent.length - 1]);
   }
 
   protected async _sendOverflowChunk(chunk: string): Promise<void> {
     this.sent.push({ kind: 'overflow', text: chunk });
+    this.history.push(this.sent[this.sent.length - 1]);
   }
 
   protected async _sendPlain(text: string, chatId?: string | number): Promise<void> {
     this.sent.push({ kind: 'plain', chatId, text });
+    this.history.push(this.sent[this.sent.length - 1]);
   }
 
   protected async _sendPlatformFile(
@@ -191,6 +190,7 @@ export class MatrixBot extends BaseBot {
     caption?: string
   ): Promise<void> {
     this.sent.push({ kind: 'file', chatId, text: `${filePath} ${caption ?? ''}`.trim() });
+    this.history.push(this.sent[this.sent.length - 1]);
   }
 
   protected async _addQueuedReaction(): Promise<void> {}

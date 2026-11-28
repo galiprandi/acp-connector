@@ -75,6 +75,8 @@ interface BridgeBotOpts {
   networkSummary?: () => string | null;
   /** Auto-cancel unanswered permission requests after this many ms (0 = never). */
   permissionTimeoutMs?: number;
+  /** Ms before an ignored cancellation escalates to an agent restart. */
+  cancelTimeoutMs?: number;
 }
 
 /** Telegram rate-limit/parse rejections that deserve a plain-text retry. */
@@ -107,6 +109,7 @@ export class BridgeBot extends BaseBot {
     jobsSummary,
     networkSummary,
     permissionTimeoutMs,
+    cancelTimeoutMs,
   }: BridgeBotOpts) {
     super({
       acp,
@@ -126,6 +129,7 @@ export class BridgeBot extends BaseBot {
       jobsSummary,
       networkSummary,
       permissionTimeoutMs,
+      cancelTimeoutMs,
     });
     this.allowedChatIds = new Set(allowedChatIds);
     this.allowedUserIds = new Set(allowedUserIds);
@@ -443,23 +447,7 @@ export class BridgeBot extends BaseBot {
     if (await this._handleSessionCommand(text, chatId)) return true;
 
     const cid = chatId as number;
-    if (text === '/stop') {
-      if (!this.busy) {
-        await this.transport.send(cid, 'Nothing to stop.');
-        return true;
-      }
-      try {
-        this._cancelPendingPermission();
-        await this.acp.cancel();
-        this.queue = [];
-        await this.transport.send(cid, '⏹ Stopped.');
-        this._emit('prompt.cancelled', {}, cid);
-        log.info('⏹ stop requested');
-      } catch (err) {
-        await this.transport.send(cid, `Stop failed: ${(err as Error).message}`);
-      }
-      return true;
-    }
+    if (text === '/stop') return this._handleStopCommand(cid);
 
     if (text !== '/start' && text !== '/help') return false;
     await this.sendMessage(
