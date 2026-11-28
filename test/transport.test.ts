@@ -402,6 +402,19 @@ describe('TelegramTransport', () => {
   });
 });
 
+describe('discord client cache bounding', () => {
+  it('sweeps cached messages so long-running bots do not grow unbounded', async () => {
+    const { discordClientOptions } = await import('../src/transport/discord');
+    const sweepers = (
+      discordClientOptions as { sweepers?: Record<string, { interval: number; lifetime?: number }> }
+    ).sweepers;
+    expect(sweepers).toBeDefined();
+    expect(sweepers?.messages).toBeDefined();
+    expect(sweepers?.messages.interval).toBeGreaterThan(0);
+    expect(sweepers?.messages.lifetime).toBeGreaterThan(0);
+  });
+});
+
 describe('mapDiscordError', () => {
   it('maps network-shaped errors to network', () => {
     expect(mapDiscordError(new Error('read ECONNRESET')).kind).toBe('network');

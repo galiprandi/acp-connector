@@ -30,17 +30,47 @@ export function errorMessage(err: unknown): string {
   return err.message;
 }
 
-export const log = {
-  error: (...args: unknown[]): void => {
-    console.error(...args);
-  },
-  warn: (...args: unknown[]): void => {
-    if (currentLevel >= ORDER.warn) console.warn(...args);
-  },
-  info: (...args: unknown[]): void => {
-    if (currentLevel >= ORDER.info) console.log(...args);
-  },
-  debug: (...args: unknown[]): void => {
-    if (currentLevel >= ORDER.debug) console.log(...args);
-  },
-};
+export type LogContext = Record<string, string | number | undefined>;
+
+export interface Logger {
+  error: (...args: unknown[]) => void;
+  warn: (...args: unknown[]) => void;
+  info: (...args: unknown[]) => void;
+  debug: (...args: unknown[]) => void;
+  child: (ctx: LogContext) => Logger;
+}
+
+/**
+ * Every line carries an ISO timestamp — without one the timeline of a
+ * hung turn (when did it start, when was cancel requested) cannot be
+ * reconstructed from production logs. Child loggers add structured
+ * context (platform, masked chat, source) after the timestamp.
+ */
+function makeLogger(ctx?: LogContext): Logger {
+  const stamp = (): string[] => {
+    const ts = `[${new Date().toISOString()}]`;
+    if (!ctx) return [ts];
+    const parts = Object.entries(ctx)
+      .filter(([, v]) => v !== undefined)
+      .map(([k, v]) => `${k}=${v}`)
+      .join(' ');
+    return parts ? [ts, `[${parts}]`] : [ts];
+  };
+  return {
+    error: (...args: unknown[]): void => {
+      console.error(...stamp(), ...args);
+    },
+    warn: (...args: unknown[]): void => {
+      if (currentLevel >= ORDER.warn) console.warn(...stamp(), ...args);
+    },
+    info: (...args: unknown[]): void => {
+      if (currentLevel >= ORDER.info) console.log(...stamp(), ...args);
+    },
+    debug: (...args: unknown[]): void => {
+      if (currentLevel >= ORDER.debug) console.log(...stamp(), ...args);
+    },
+    child: (childCtx: LogContext): Logger => makeLogger({ ...ctx, ...childCtx }),
+  };
+}
+
+export const log: Logger = makeLogger();

@@ -318,15 +318,27 @@ export class DiscordTransport implements PlatformTransport {
   }
 }
 
+/**
+ * Client options with bounded caches — discord.js caches every guild
+ * message by default and a long-running bridge grows without bound.
+ * Sweeping cached messages older than 30min does not affect streaming:
+ * the bot edits its own messages through held object references, not
+ * cache lookups.
+ */
+export const discordClientOptions = {
+  intents: [
+    GatewayIntentBits.Guilds,
+    GatewayIntentBits.GuildMessages,
+    GatewayIntentBits.DirectMessages,
+    GatewayIntentBits.MessageContent,
+  ],
+  sweepers: {
+    messages: { interval: 300, lifetime: 1800 },
+  },
+};
+
 /** Production constructor: builds the discord.js Client. */
 export function createDiscordTransport(token: string): DiscordTransport {
-  const client = new Client({
-    intents: [
-      GatewayIntentBits.Guilds,
-      GatewayIntentBits.GuildMessages,
-      GatewayIntentBits.DirectMessages,
-      GatewayIntentBits.MessageContent,
-    ],
-  });
+  const client = new Client(discordClientOptions);
   return new DiscordTransport(client as unknown as DiscordLike, token);
 }

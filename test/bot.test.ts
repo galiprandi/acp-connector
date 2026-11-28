@@ -570,7 +570,10 @@ describe('BridgeBot', () => {
       await bot.start();
       const handler = onMessage;
       await handler({ chat: { id: 123 }, message_id: 1, text: 'a'.repeat(100) });
-      const line = logSpy.mock.calls.map((c) => String(c[0])).find((l) => l.startsWith('👤'));
+      // lines are [timestamp, ...rest] since the logger prefixes ISO time
+      const line = logSpy.mock.calls
+        .map((c) => c.slice(1).join(' '))
+        .find((l) => l.startsWith('👤'));
       expect(line).toBe(`👤 ${'a'.repeat(30)}…`);
     } finally {
       logSpy.mockRestore();
@@ -1570,6 +1573,58 @@ describe('BridgeBot', () => {
   });
 });
 
+describe('turn lifecycle logging', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('logs turn start and end with timestamp, platform and masked chat', async () => {
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const { bot } = createBot();
+      await bot.start();
+      await bot.enqueuePrompt('hello', 123);
+      await vi.advanceTimersByTimeAsync(1000);
+      const lines = logSpy.mock.calls.map((c) => c.join(' '));
+      const started = lines.find((l) => l.includes('turn started'));
+      const ended = lines.find((l) => l.includes('turn ended'));
+      expect(started).toBeDefined();
+      expect(started).toMatch(/\[\d{4}-\d{2}-\d{2}T/);
+      expect(started).toContain('platform=telegram');
+      // short ids mask fully — the raw id never appears either way
+      expect(started).toContain('chat=****');
+      expect(started).not.toContain('chat=123');
+      expect(ended).toBeDefined();
+      expect(ended).toMatch(/end_turn/);
+      expect(ended).toMatch(/\d+ms/);
+    } finally {
+      logSpy.mockRestore();
+    }
+  });
+
+  it('logs cancel requests with context', async () => {
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const { bot, acp } = createBot();
+      await bot.start();
+      acp.nextUpdate.mockImplementation(async () => new Promise(() => {}));
+      await bot.enqueuePrompt('long', 123);
+      await vi.advanceTimersByTimeAsync(100);
+      await bot._handleStopCommand(123);
+      const lines = logSpy.mock.calls.map((c) => c.join(' '));
+      const cancel = lines.find((l) => l.includes('cancel requested'));
+      expect(cancel).toBeDefined();
+      expect(cancel).toContain('platform=telegram');
+    } finally {
+      logSpy.mockRestore();
+    }
+  });
+});
+
 describe('health snapshot', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -1603,6 +1658,18 @@ describe('health snapshot', () => {
     expect(Date.parse(mid.busySince as string)).not.toBeNaN();
     expect(mid.lastTurnEndAt).toBeNull();
     expect(mid.cancelPending).toBe(false);
+  });
+
+  it('clears busySince and stamps lastTurnEndAt when the turn settles', async () => {
+    const { bot } = createBot();
+    await bot.start();
+    await bot.enqueuePrompt('quick work', 123);
+    await vi.advanceTimersByTimeAsync(1000);
+    const health = bot.getHealthInfo();
+    expect(health.busy).toBe(false);
+    expect(health.busySince).toBeNull();
+    expect(typeof health.lastTurnEndAt).toBe('string');
+    expect(Date.parse(health.lastTurnEndAt as string)).not.toBeNaN();
   });
 
   it('reports queueLen for pending items', async () => {

@@ -427,6 +427,11 @@ describe('bridge', () => {
     expect(health.agentPid).toBe(4321);
     expect(health.restartCount).toBe(0);
     expect(Array.isArray(health.platforms)).toBe(true);
+    const memory = health.memory as { heapUsed: number; rss: number };
+    expect(typeof memory.heapUsed).toBe('number');
+    expect(typeof memory.rss).toBe('number');
+    expect(memory.heapUsed).toBeGreaterThan(0);
+    expect(memory.rss).toBeGreaterThan(memory.heapUsed);
   });
 
   it('health reports degraded when the agent process is dead', async () => {

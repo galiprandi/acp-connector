@@ -326,14 +326,27 @@
 - truncates the 👤 log preview to logPreviewLength
 - updates current mode on current_mode_update
 
+## Module: health snapshot
+- reports busySince while a prompt is processing and lastTurnEndAt after
+- reports cancelPending after /stop until the turn settles
+- reports idle with no busySince when nothing is processing
+- reports queueLen for pending items
+- stops re-sending typing indicators while a cancel is pending
+
 ## Module: echoInjectedPrompts
 - defaults to true when not specified
 - does not echo when echoInjectedPrompts is false
 - does not echo when no source is provided (direct user message)
+- echo failure is best-effort and never blocks the enqueue
 - echoes a2a-sourced prompt with a2a label
 - echoes http-sourced prompt with http label
 - echoes job-sourced prompt with job label
 - truncates long prompts in echo to 200 chars
+
+## Module: allowlist defense on injected delivery
+- accepts enqueuePrompt for a chatId inside the allowlist
+- drops enqueuePrompt for a chatId outside the allowlist
+- sendMessage to a foreign chatId is a no-op
 
 ## Module: queued reaction
 - adds 😴 reaction to user message while bot is busy
@@ -398,9 +411,14 @@
 - drops a /prompt chatId missing from the platform allowlist
 - exits with error when ACP fails to start
 - exits with error when no config found
+- health reports agent alive with pid and ok status while the process runs
+- health reports degraded when the agent process is dead
+- health reports degraded when there is no agent process at all
 - keeps a /prompt chatId present in the platform allowlist
 - preserves Discord Snowflake channel IDs for job allowedChatIds
 - refuses to start when http is enabled on a non-loopback host without an auth token
+- routes job delivery only to the owning platform bot, never broadcast
+- routes job sendMessage only to the owning platform bot
 - routes permission to the bot with an active prompt (Discord), not the first bot (TG)
 - starts ACP, bot, jobs, and HTTP
 - starts when http runs on a non-loopback host with an auth token
@@ -577,6 +595,7 @@
 
 ## Module: HttpServer
 - GET /health returns 200 with health info
+- GET /health returns 503 when status is not ok
 - POST /prompt enqueues a prompt
 - POST /prompt with JSON body but no text field uses raw body as prompt
 - POST /prompt with callbackUrl (camelCase) passes onComplete to enqueue
@@ -627,6 +646,13 @@
 - manual jobs never auto-fire
 - run() delivers immediately without touching the schedule
 - stop() is safe to call twice and clears scheduled work
+
+## Module: job platform routing
+- /jobs add captures the platform and stores the chatId uncoerced
+- /jobs add without platform context stores no platform
+- create() persists the platform
+- delivery passes the job platform to enqueue
+- legacy jobs without platform deliver with undefined platform
 
 ## Module: JobManager.summary
 - counts jobs by trigger kind and names the soonest one-shot
@@ -740,6 +766,14 @@
 - returns promptly for an already-dead process group
 - terminateProc resolves once the group is empty
 
+## Module: routeTargets
+- falls back to the first target when nothing matches
+- ignores unknown explicit platforms (falls back to inference)
+- infers the platform by allowlist containment when none is given
+- never broadcasts to every platform
+- returns empty when there are no targets
+- routes to the platform given explicitly
+
 ## Module: parseWhichOutput
 - handles multi-line `where` output (Windows)
 - returns null for empty or whitespace-only output
@@ -837,8 +871,10 @@
 - maps callback query fields
 
 ## Module: TelegramTransport
+- deduplicates repeated identical error logs within the window
 - fileUrl builds the download URL from file_path
 - health recovers to ok after the error ages out
+- logs again with a suppression count after the dedup window passes
 - registers a catch boundary for handler errors
 - returns api errors as Results without retrying
 - routes callback queries through the callback handler

@@ -464,6 +464,12 @@ export async function run(): Promise<void> {
             .sort()
             .pop() ?? null,
         platforms,
+        // RSS never shrinks in Node — heapUsed is the leak signal, rss
+        // the host footprint. Both in bytes, sampled per probe.
+        memory: {
+          heapUsed: process.memoryUsage().heapUsed,
+          rss: process.memoryUsage().rss,
+        },
       };
     },
   });

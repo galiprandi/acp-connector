@@ -178,8 +178,6 @@ export abstract class BaseBot implements PlatformBot {
     this.onPrompt = onPrompt;
     this.queue = [];
     this.busy = false;
-    this.busySince = null;
-    this.lastTurnEndAt = Date.now();
     this.currentMessageId = null;
     this.streamBuffer = '';
     this.streamTimer = null;
@@ -867,7 +865,9 @@ export abstract class BaseBot implements PlatformBot {
     };
     await this.sendMessage(channelId, '⏳ Stop requested…');
     this._emit('prompt.cancel_requested', {}, channelId);
-    log.info('⏳ stop requested');
+    log
+      .child({ platform: this.platformName, chat: this._maskId(channelId) })
+      .info('cancel requested');
     return true;
   }
 
@@ -1079,6 +1079,12 @@ export abstract class BaseBot implements PlatformBot {
     }
     this.busy = true;
     this.busySince = Date.now();
+    const tlog = log.child({
+      platform: this.platformName,
+      chat: this._maskId(channelId),
+      source: item.source,
+    });
+    tlog.info('turn started');
     this.streamBuffer = '';
     this.currentMessageId = null;
     this.streamDirty = false;
@@ -1141,8 +1147,10 @@ export abstract class BaseBot implements PlatformBot {
         channelId,
         item.source
       );
+      tlog.info(`turn ended (${message?.stopReason ?? 'unknown'}, ${Date.now() - startedAtMs}ms)`);
     } catch (err) {
       errorMsg = (err as Error).message;
+      tlog.warn(`turn failed: ${errorMsg}`);
       this._emit(
         'prompt.error',
         { text, error: errorMsg, durationMs: Date.now() - startedAtMs },
@@ -1168,6 +1176,8 @@ export abstract class BaseBot implements PlatformBot {
     this._cancelPendingPermission();
     this._stopTypingLoop();
     this.busy = false;
+    this.busySince = null;
+    this.lastTurnEndAt = Date.now();
     this.currentMessageId = null;
     this.streamBuffer = '';
 
