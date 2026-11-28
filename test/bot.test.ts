@@ -415,6 +415,66 @@ describe('BridgeBot', () => {
     expect(result.outcome.optionId).toBe('opt_allow');
   });
 
+  it('permission request auto-cancels after the timeout', async () => {
+    const { bot } = createBot({ agentCmd: 'acp-agent serve', permissionTimeoutMs: 60_000 });
+    bot.currentChannelId = 123;
+    const permissionPromise = bot._handlePermission({
+      options: [
+        { kind: 'allow', optionId: 'opt_allow' },
+        { kind: 'reject', optionId: 'opt_reject' },
+      ],
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(bot.permissionPending).not.toBeNull();
+
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    const result = await permissionPromise;
+    expect(result.outcome.outcome).toBe('cancelled');
+    expect(bot.permissionPending).toBeNull();
+    expect(mockT.send).toHaveBeenCalledWith(123, expect.stringContaining('timed out'));
+  });
+
+  it('permission answered in time does not auto-cancel', async () => {
+    const { bot } = createBot({ agentCmd: 'acp-agent serve', permissionTimeoutMs: 60_000 });
+    bot.currentChannelId = 123;
+    const permissionPromise = bot._handlePermission({
+      options: [
+        { kind: 'allow', optionId: 'opt_allow' },
+        { kind: 'reject', optionId: 'opt_reject' },
+      ],
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    bot.permissionPending.resolve({ outcome: { outcome: 'selected', optionId: 'opt_allow' } });
+    bot.permissionPending = null;
+
+    await vi.advanceTimersByTimeAsync(120_000);
+
+    const result = await permissionPromise;
+    expect(result.outcome.optionId).toBe('opt_allow');
+    expect(mockT.send).not.toHaveBeenCalledWith(123, expect.stringContaining('timed out'));
+  });
+
+  it('permission never times out when timeout is disabled', async () => {
+    const { bot } = createBot({ agentCmd: 'acp-agent serve', permissionTimeoutMs: 0 });
+    bot.currentChannelId = 123;
+    let settled = false;
+    const permissionPromise = bot
+      ._handlePermission({
+        options: [{ kind: 'allow', optionId: 'opt_allow' }],
+      })
+      .then((r) => {
+        settled = true;
+        return r;
+      });
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000);
+    expect(settled).toBe(false);
+    expect(bot.permissionPending).not.toBeNull();
+    bot.permissionPending.resolve({ outcome: { outcome: 'cancelled' } });
+    await permissionPromise;
+  });
+
   it('delegates bridge commands to onCommand', async () => {
     const onCommand = vi.fn(async () => true);
     const { bot, acp } = createBot({ onCommand });

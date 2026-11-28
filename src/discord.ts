@@ -36,6 +36,8 @@ interface DiscordBotOpts {
   timezone?: string;
   jobsSummary?: () => string | null;
   networkSummary?: () => string | null;
+  /** Auto-cancel unanswered permission requests after this many ms (0 = never). */
+  permissionTimeoutMs?: number;
 }
 
 export class DiscordBot extends BaseBot {
@@ -65,6 +67,7 @@ export class DiscordBot extends BaseBot {
     timezone,
     jobsSummary,
     networkSummary,
+    permissionTimeoutMs,
   }: DiscordBotOpts) {
     super({
       acp,
@@ -83,6 +86,7 @@ export class DiscordBot extends BaseBot {
       timezone,
       jobsSummary,
       networkSummary,
+      permissionTimeoutMs,
     });
     this.allowedChannelIds = new Set(allowedChannelIds);
     this.allowedUserIds = new Set(allowedUserIds);
@@ -455,8 +459,10 @@ export class DiscordBot extends BaseBot {
       return autoAllow();
     }
 
+    const timeoutChat = channelId;
     return new Promise<PermissionResponse>((resolve) => {
       this.permissionPending = { resolve, messageId: String(sent.messageId) };
+      this._armPermissionTimeout(timeoutChat);
     });
   }
 

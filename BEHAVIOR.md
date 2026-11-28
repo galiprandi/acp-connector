@@ -266,6 +266,7 @@
 - /sessions when not supported sends error
 - /stop clears the queue
 - /stop on cancel error sends error message
+- /stop resolves a pending permission as cancelled
 - /stop when busy cancels the agent
 - /stop when idle responds nothing to stop
 - a real mode configOption wins over the synthetic one

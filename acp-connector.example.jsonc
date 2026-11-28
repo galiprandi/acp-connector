@@ -67,6 +67,12 @@
   // so you can see what triggered the agent's response
   "echoInjectedPrompts": true,
 
+  // Minutes before an unanswered permission request auto-cancels (default: 10)
+  // Permissions block the agent on the bridge's RPC response — without this,
+  // a job firing at 3am that hits a permission prompt hangs the turn forever.
+  // Set to 0 to disable (not recommended).
+  "permissionTimeoutMinutes": 10,
+
   // Log level: "error" | "warn" | "info" | "debug" (default: "info")
   "logLevel": "info",
 

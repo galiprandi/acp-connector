@@ -46,6 +46,8 @@ export interface BaseBotOpts {
   jobsSummary?: () => string | null;
   /** Optional one-line A2A summary for /status (peer counts). */
   networkSummary?: () => string | null;
+  /** Auto-cancel unanswered permission requests after this many ms (0 = never). */
+  permissionTimeoutMs?: number;
 }
 
 export interface QueueItem {
@@ -77,6 +79,8 @@ export interface PermissionPending {
   /** Id of the message carrying the permission buttons — stale buttons from
    * older prompts must not resolve the current pending request. */
   messageId?: number | string;
+  /** Auto-cancel timer — armed when the buttons are shown. */
+  timer?: NodeJS.Timeout;
 }
 
 export abstract class BaseBot implements PlatformBot {
@@ -116,6 +120,8 @@ export abstract class BaseBot implements PlatformBot {
   protected networkSummary?: () => string | null;
   /** Outbound event webhooks — null when none are configured. */
   protected webhooks: WebhookEmitter | null = null;
+  /** Auto-cancel window for unanswered permission requests (0 = never). */
+  protected permissionTimeoutMs: number;
   /** Most recent prompt-processing failure — surfaced by /status. */
   private lastError: { message: string; at: number } | null;
   /** Transport health for /status — subclasses with a transport override it. */
@@ -144,6 +150,7 @@ export abstract class BaseBot implements PlatformBot {
     timezone,
     jobsSummary,
     networkSummary,
+    permissionTimeoutMs,
   }: BaseBotOpts) {
     this.acp = acp;
     this.agentCmd = agentCmd;
@@ -177,6 +184,7 @@ export abstract class BaseBot implements PlatformBot {
     this.jobsSummary = jobsSummary;
     this.networkSummary = networkSummary;
     this.lastError = null;
+    this.permissionTimeoutMs = permissionTimeoutMs ?? 10 * 60_000;
   }
 
   abstract start(): Promise<void>;
@@ -774,9 +782,29 @@ export abstract class BaseBot implements PlatformBot {
    */
   protected _cancelPendingPermission(): boolean {
     if (!this.permissionPending) return false;
+    if (this.permissionPending.timer) clearTimeout(this.permissionPending.timer);
     this.permissionPending.resolve({ outcome: { outcome: 'cancelled' } });
     this.permissionPending = null;
     return true;
+  }
+
+  /**
+   * Arm the permission auto-cancel timer for the pending request. On
+   * expiry the request resolves as cancelled — unblocking the agent even
+   * when nobody is watching the chat — and the chat is notified. The
+   * identity check keeps stale timers from cancelling newer requests.
+   */
+  protected _armPermissionTimeout(chatId: string | number): void {
+    if (!this.permissionTimeoutMs || !this.permissionPending) return;
+    const pending = this.permissionPending;
+    pending.timer = setTimeout(() => {
+      if (this.permissionPending !== pending) return;
+      this.permissionPending = null;
+      pending.resolve({ outcome: { outcome: 'cancelled' } });
+      log.info('⌛ permission timed out — auto-cancelled');
+      void this._sendPlain('⌛ Permission request timed out — cancelled.', chatId).catch(() => {});
+    }, this.permissionTimeoutMs);
+    pending.timer.unref?.();
   }
 
   setMediaHandler(handler: MediaHandler): void {

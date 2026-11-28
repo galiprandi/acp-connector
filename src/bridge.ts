@@ -250,6 +250,10 @@ export async function run(): Promise<void> {
       showPlan: config.showPlan,
       streaming: config.streaming,
       echoInjectedPrompts: config.echoInjectedPrompts,
+      permissionTimeoutMs:
+        config.permissionTimeoutMinutes === undefined
+          ? undefined
+          : config.permissionTimeoutMinutes * 60_000,
       logPreviewLength: config.logPreviewLength,
       aliases: aliasDir,
       timezone: config.timezone,
@@ -272,6 +276,10 @@ export async function run(): Promise<void> {
       showPlan: config.showPlan,
       streaming: config.streaming,
       echoInjectedPrompts: config.echoInjectedPrompts,
+      permissionTimeoutMs:
+        config.permissionTimeoutMinutes === undefined
+          ? undefined
+          : config.permissionTimeoutMinutes * 60_000,
       logPreviewLength: config.logPreviewLength,
       aliases: aliasDir,
       timezone: config.timezone,

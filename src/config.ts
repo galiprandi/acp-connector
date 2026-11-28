@@ -178,6 +178,13 @@ export interface BridgeConfig {
   showPlan?: boolean;
   streaming?: boolean;
   echoInjectedPrompts?: boolean;
+  /**
+   * Minutes before an unanswered permission request auto-cancels
+   * (default 10; 0 disables). Permissions block the agent on the bridge's
+   * RPC response — without a timeout a 3am job waiting for a button
+   * nobody will click hangs the turn forever.
+   */
+  permissionTimeoutMinutes?: number;
   logLevel?: LogLevel;
   /** Max chars of chat/agent previews written to the log (default 150). */
   logPreviewLength?: number;

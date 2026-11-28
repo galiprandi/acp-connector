@@ -23,6 +23,7 @@ See [`acp-connector.example.jsonc`](../acp-connector.example.jsonc) for the full
 | `showPlan` | `boolean` | no | `true` | Show agent plan/checklist in chat |
 | `streaming` | `boolean` | no | `true` | Stream responses with live message edits |
 | `echoInjectedPrompts` | `boolean` | no | `true` | Echo prompts injected via jobs, HTTP or A2A into the chat with a source label (`⏰ [job]`/`[agent-job]`, `🌐 [http]`, `🔁 [a2a]`) so you can see what triggered the agent's response |
+| `permissionTimeoutMinutes` | `number` | no | `10` | Minutes before an unanswered permission request auto-cancels (`0` disables). Permissions block the agent on the bridge's RPC response — without a timeout, a permission prompt nobody clicks hangs the turn (and the busy flag) forever |
 | `logLevel` | `string` | no | `"info"` | Bridge log verbosity: `"error"` (errors only) \| `"warn"` \| `"info"` \| `"debug"`. Does not affect the agent subprocess's own stderr output |
 | `logPreviewLength` | `number` | no | `150` | Max characters of `👤`/`🤖` chat previews written to the log (min `20`; longer text is cut with `…`) |
 | `timezone` | `string` | no | — | IANA timezone for absolute job times without an explicit zone (`"mañana 18hs"`, `"tomorrow 10am"`, `at` values) — e.g. `"America/Argentina/Tucuman"`. **Required for those**: unset means they're rejected rather than guessed against the host's zone. Pure durations (`"30m"`, `"in 45 minutes"`) and explicit zones (`Z`, `±HH:MM`) don't need it. Written automatically by `acp-connector setup` |

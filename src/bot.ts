@@ -73,6 +73,8 @@ interface BridgeBotOpts {
   timezone?: string;
   jobsSummary?: () => string | null;
   networkSummary?: () => string | null;
+  /** Auto-cancel unanswered permission requests after this many ms (0 = never). */
+  permissionTimeoutMs?: number;
 }
 
 /** Telegram rate-limit/parse rejections that deserve a plain-text retry. */
@@ -104,6 +106,7 @@ export class BridgeBot extends BaseBot {
     timezone,
     jobsSummary,
     networkSummary,
+    permissionTimeoutMs,
   }: BridgeBotOpts) {
     super({
       acp,
@@ -122,6 +125,7 @@ export class BridgeBot extends BaseBot {
       timezone,
       jobsSummary,
       networkSummary,
+      permissionTimeoutMs,
     });
     this.allowedChatIds = new Set(allowedChatIds);
     this.allowedUserIds = new Set(allowedUserIds);
@@ -515,8 +519,10 @@ export class BridgeBot extends BaseBot {
     const [sendErr, sent] = await this.transport.send(chatId, text, { keyboard: [buttons] });
     if (sendErr || !sent) return autoAllow();
 
+    const timeoutChat = chatId;
     return new Promise<PermissionResponse>((resolve) => {
       this.permissionPending = { resolve, messageId: Number(sent.messageId) };
+      this._armPermissionTimeout(timeoutChat);
     });
   }
 
