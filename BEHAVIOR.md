@@ -310,6 +310,8 @@
 - sends permission buttons when agentCmd has no dangerous
 - sends stop reason placeholder when no output
 - sends typing action while processing a prompt
+- shows typing during media download before the prompt is enqueued
+- shows typing during voice transcription before the prompt is enqueued
 - splits output >4096 chars into multiple messages
 - starts and sets up handlers
 - stop() stops polling

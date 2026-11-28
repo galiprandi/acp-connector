@@ -1,4 +1,4 @@
-import { type ChildProcess, spawn } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { Readable, Writable } from 'node:stream';
@@ -31,6 +31,7 @@ import type {
 import * as acp from '@agentclientprotocol/sdk';
 import { stripJsonc } from './config.js';
 import { log } from './logger.js';
+import { spawnAgent, terminateProc } from './proc.js';
 
 const require = createRequire(import.meta.url);
 // Standalone bun-compiled binaries have no package.json on disk — fall back to
@@ -194,11 +195,7 @@ export class AcpClient {
     if (this._started) return;
     this._started = true;
 
-    this.proc = spawn(this.agentCmd, {
-      stdio: ['pipe', 'pipe', 'pipe'],
-      shell: true,
-      cwd: this.agentCwd,
-    });
+    this.proc = spawnAgent(this.agentCmd, this.agentCwd);
 
     this.proc.stderr?.on('data', (data: Buffer) => {
       const line = data.toString().trim();
@@ -529,7 +526,10 @@ export class AcpClient {
   async restart(): Promise<void> {
     if (this.sessionId) this.resumeSessionId = this.sessionId;
     this._killed = true; // suppress onExit for the intentional kill
-    if (this.proc) this.proc.kill();
+    // Terminate the whole process group and WAIT for it before
+    // respawning — killing the shell wrapper alone orphans the agent,
+    // and respawning early leaks two agents side by side.
+    if (this.proc) await terminateProc(this.proc);
     if (this.session) {
       try {
         this.session.dispose();
@@ -556,7 +556,7 @@ export class AcpClient {
       this.resumeSessionId = null;
       this.sessionId = null;
       // Spawned before connect failed — kill it if present
-      (this.proc as ChildProcess | null)?.kill();
+      if (this.proc) await terminateProc(this.proc);
       this.proc = null;
       this._started = false;
       this._killed = false;
@@ -564,11 +564,11 @@ export class AcpClient {
     }
   }
 
-  kill(): void {
+  async kill(): Promise<void> {
     if (this._killed) return;
     this._killed = true;
     if (this.session) this.session.dispose();
     if (this._disconnect) this._disconnect();
-    if (this.proc) this.proc.kill();
+    if (this.proc) await terminateProc(this.proc);
   }
 }

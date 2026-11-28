@@ -601,7 +601,7 @@ export async function run(): Promise<void> {
     for (const bot of bots) {
       bot.stop();
     }
-    acp.kill();
+    await acp.kill();
     process.exit(0);
   };
   process.on('SIGINT', () => shutdown('SIGINT'));
