@@ -1570,6 +1570,80 @@ describe('BridgeBot', () => {
   });
 });
 
+describe('health snapshot', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('reports idle with no busySince when nothing is processing', async () => {
+    const { bot } = createBot();
+    await bot.start();
+    const health = bot.getHealthInfo();
+    expect(health.busy).toBe(false);
+    expect(health.busySince).toBeNull();
+    expect(health.queueLen).toBe(0);
+    expect(health.cancelPending).toBe(false);
+    expect(health.platform).toBe('telegram');
+  });
+
+  it('reports busySince while a prompt is processing and lastTurnEndAt after', async () => {
+    const { bot, acp } = createBot();
+    await bot.start();
+    // Hang the turn: nextUpdate never resolves
+    acp.nextUpdate.mockImplementation(async () => new Promise(() => {}));
+    await bot.enqueuePrompt('long work', 123);
+    await vi.advanceTimersByTimeAsync(100);
+    const mid = bot.getHealthInfo();
+    expect(mid.busy).toBe(true);
+    expect(typeof mid.busySince).toBe('string');
+    expect(Date.parse(mid.busySince as string)).not.toBeNaN();
+    expect(mid.lastTurnEndAt).toBeNull();
+    expect(mid.cancelPending).toBe(false);
+  });
+
+  it('reports queueLen for pending items', async () => {
+    const { bot, acp } = createBot();
+    await bot.start();
+    acp.nextUpdate.mockImplementation(async () => new Promise(() => {}));
+    await bot.enqueuePrompt('first', 123);
+    await vi.advanceTimersByTimeAsync(50);
+    await bot.enqueuePrompt('second', 123);
+    await bot.enqueuePrompt('third', 123);
+    const health = bot.getHealthInfo();
+    expect(health.queueLen).toBe(2);
+  });
+
+  it('stops re-sending typing indicators while a cancel is pending', async () => {
+    const { bot, acp } = createBot();
+    await bot.start();
+    acp.nextUpdate.mockImplementation(async () => new Promise(() => {}));
+    await bot.enqueuePrompt('long work', 123);
+    await vi.advanceTimersByTimeAsync(100);
+    const before = mockT.typing.mock.calls.length;
+    expect(before).toBeGreaterThan(0);
+    await bot._handleStopCommand(123);
+    const atStop = mockT.typing.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(20_000);
+    // No new typing indicators once the user asked to stop — the old
+    // indicator expires on its own in ~5s.
+    expect(mockT.typing.mock.calls.length).toBe(atStop);
+  });
+
+  it('reports cancelPending after /stop until the turn settles', async () => {
+    const { bot, acp } = createBot();
+    await bot.start();
+    acp.nextUpdate.mockImplementation(async () => new Promise(() => {}));
+    await bot.enqueuePrompt('long work', 123);
+    await vi.advanceTimersByTimeAsync(100);
+    await bot._handleStopCommand(123);
+    expect(bot.getHealthInfo().cancelPending).toBe(true);
+  });
+});
+
 describe('echoInjectedPrompts', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -1652,6 +1726,56 @@ describe('echoInjectedPrompts', () => {
       (c) => typeof c[1] === 'string' && c[1].includes('[job]')
     );
     expect(echoCall).toBeDefined();
+  });
+
+  it('echo failure is best-effort and never blocks the enqueue', async () => {
+    const { bot, acp } = createBot();
+    await bot.start();
+    // First send (the echo) fails at the transport level — _sendPlain throws
+    mockT.send.mockResolvedValueOnce([{ kind: 'api', message: 'Channel not found' }, null]);
+    await bot.enqueuePrompt('summarize today', 123, undefined, undefined, 'job');
+    await vi.advanceTimersByTimeAsync(1000);
+    // The prompt must still reach the agent despite the broken echo
+    expect(acp.prompt).toHaveBeenCalledWith('summarize today');
+  });
+});
+
+describe('allowlist defense on injected delivery', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('drops enqueuePrompt for a chatId outside the allowlist', async () => {
+    const { bot, acp } = createBot({ allowedChatIds: [123] });
+    await bot.start();
+    const onComplete = vi.fn();
+    await bot.enqueuePrompt('cross-platform garbage', 999, undefined, onComplete, 'job');
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(acp.prompt).not.toHaveBeenCalled();
+    expect(mockT.send).not.toHaveBeenCalledWith(999, expect.anything());
+    expect(onComplete).toHaveBeenCalledWith('', expect.stringContaining('allowlist'));
+  });
+
+  it('accepts enqueuePrompt for a chatId inside the allowlist', async () => {
+    const { bot, acp } = createBot({ allowedChatIds: [123] });
+    await bot.start();
+    await bot.enqueuePrompt('legit job', 123, undefined, undefined, 'job');
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(acp.prompt).toHaveBeenCalledWith('legit job');
+  });
+
+  it('sendMessage to a foreign chatId is a no-op', async () => {
+    const { bot } = createBot({ allowedChatIds: [123] });
+    await bot.start();
+    mockT.send.mockClear();
+    await bot.sendMessage(999, 'should never arrive');
+    expect(mockT.send).not.toHaveBeenCalled();
+    await bot.sendMessage(123, 'legit reply');
+    expect(mockT.send).toHaveBeenCalledWith(123, 'legit reply', expect.anything());
   });
 });
 

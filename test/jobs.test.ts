@@ -18,13 +18,13 @@ let statePath: string;
 let store: StateStore;
 
 // Captured deliveries
-let sent: Array<{ text: string; chatId: number | string; source: string }>;
+let sent: Array<{ text: string; chatId: number | string; source: string; platform?: string }>;
 let messages: Array<{ chatId: number | string; text: string }>;
 let canDeliverFlag: boolean;
 let nowMs: number;
 
-const enqueue = (text: string, chatId: number | string, source: string) => {
-  sent.push({ text, chatId, source });
+const enqueue = (text: string, chatId: number | string, source: string, platform?: string) => {
+  sent.push({ text, chatId, source, platform });
 };
 const sendMessage = async (chatId: number | string, text: string) => {
   messages.push({ chatId, text });
@@ -327,6 +327,67 @@ describe('JobManager firing', () => {
 });
 
 // ------------------------------------------------------------ /jobs command
+
+describe('job platform routing', () => {
+  it('create() persists the platform', () => {
+    const m = makeManager();
+    const j = m.create({
+      prompt: 'x',
+      trigger: { kind: 'once', at: future() },
+      platform: 'discord',
+    });
+    expect(j.platform).toBe('discord');
+    // survives the state round-trip
+    const reloaded = new JobManager({
+      store: StateStore.load(statePath),
+      allowedChatIds: [12345],
+      enqueue,
+      sendMessage,
+      canDeliver: () => true,
+    });
+    expect(reloaded.get(j.id)?.platform).toBe('discord');
+  });
+
+  it('delivery passes the job platform to enqueue', () => {
+    const m = makeManager();
+    m.create({
+      prompt: 'ping',
+      trigger: { kind: 'once', at: future() },
+      chatId: '8080777888999000111',
+      platform: 'discord',
+    });
+    nowMs += 120_000;
+    m.flushDue();
+    expect(sent[0]?.platform).toBe('discord');
+    expect(sent[0]?.chatId).toBe('8080777888999000111');
+  });
+
+  it('legacy jobs without platform deliver with undefined platform', () => {
+    const m = makeManager();
+    m.create({ prompt: 'ping', trigger: { kind: 'once', at: future() }, chatId: 777 });
+    nowMs += 120_000;
+    m.flushDue();
+    expect(sent[0]?.platform).toBeUndefined();
+  });
+
+  it('/jobs add captures the platform and stores the chatId uncoerced', async () => {
+    const m = makeManager();
+    // A Discord snowflake as a string — Number() would lose precision.
+    const snowflake = '8080777888999000111';
+    await m.handleCommand('/jobs add in 20m check the oven', snowflake, 'discord');
+    const job = m.list()[0];
+    expect(job.chatId).toBe(snowflake);
+    expect(job.platform).toBe('discord');
+  });
+
+  it('/jobs add without platform context stores no platform', async () => {
+    const m = makeManager();
+    await m.handleCommand('/jobs add in 20m check the oven', 12345);
+    const job = m.list()[0];
+    expect(job.chatId).toBe(12345);
+    expect(job.platform).toBeUndefined();
+  });
+});
 
 describe('JobManager.summary', () => {
   it('returns null when there are no enabled jobs', () => {

@@ -10,6 +10,7 @@ import {
   type Message,
 } from 'discord.js';
 import { log } from '../logger.js';
+import { ErrorDedup } from './dedup.js';
 import { tryC, withRetry } from './retry.js';
 import type {
   ChatId,
@@ -185,9 +186,12 @@ export class DiscordTransport implements PlatformTransport {
     this.client.destroy();
   }
 
+  private readonly dedup = new ErrorDedup();
+
   private _track(e: TransportError): void {
     this.lastError = { kind: e.kind, message: e.message, at: Date.now() };
-    log.warn(`discord ${e.kind}: ${e.message}`);
+    const line = this.dedup.track(e.kind, e.message);
+    if (line !== null) log.warn(`discord ${e.kind}: ${line}`);
   }
 
   health(): TransportHealth {

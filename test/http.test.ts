@@ -65,6 +65,16 @@ describe('HttpServer', () => {
     server.stop();
   });
 
+  it('GET /health returns 503 when status is not ok', async () => {
+    const { server, getHealth } = createServer();
+    getHealth.mockReturnValue({ status: 'degraded', agent: false });
+    await server.start();
+    const res = await fetchServer(server, 'GET', '/health');
+    expect(res.status).toBe(503);
+    expect(res.body.agent).toBe(false);
+    server.stop();
+  });
+
   it('POST /prompt enqueues a prompt', async () => {
     const { server, enqueue } = createServer();
     await server.start();

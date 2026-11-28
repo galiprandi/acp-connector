@@ -104,6 +104,7 @@ export class AcpClient {
   onExit: ((code: number | null, signal: string | null) => void) | null;
   onSessionIdChange: ((sessionId: string) => void) | null;
   proc: ChildProcess | null;
+  restartCount: number;
   session: ActiveSession | null;
   protocolVersion: ProtocolVersion | null;
   sessionId: string | null;
@@ -145,6 +146,7 @@ export class AcpClient {
     this.onExit = onExit || null;
     this.onSessionIdChange = onSessionIdChange || null;
     this.proc = null;
+    this.restartCount = 0;
     this.session = null;
     this.protocolVersion = null;
     this.sessionId = null;
@@ -523,7 +525,17 @@ export class AcpClient {
    * Resumes the current session if one exists (session/resume or
    * session/load), otherwise creates a fresh session.
    */
+  /**
+   * True when the agent child process is running right now. `session`
+   * alone lies — it is never cleared when the process dies, which made
+   * /health report a dead bridge as healthy.
+   */
+  agentAlive(): boolean {
+    return this.proc !== null && this.proc.exitCode === null && this.proc.signalCode === null;
+  }
+
   async restart(): Promise<void> {
+    this.restartCount++;
     if (this.sessionId) this.resumeSessionId = this.sessionId;
     this._killed = true; // suppress onExit for the intentional kill
     // Terminate the whole process group and WAIT for it before

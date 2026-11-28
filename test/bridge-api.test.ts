@@ -198,7 +198,8 @@ describe('jobs api — list/update/delete/run/toggle', () => {
     expect(enqueue).toHaveBeenCalledWith(
       expect.stringContaining('[Agent job manual-job]'),
       1,
-      'agent-job'
+      'agent-job',
+      undefined // platform — API-created jobs carry none, routing infers by allowlist
     );
 
     const tog = await api('/jobs/toggle', { id });

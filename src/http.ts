@@ -157,7 +157,10 @@ export class HttpServer {
 
         if (req.method === 'GET' && parsedUrl.pathname === '/health') {
           const health = this.getHealth();
-          res.writeHead(200);
+          // Non-ok health must fail the probe — Docker/watchdogs key on
+          // the status code, not the body. A dead agent behind a 200 was
+          // the false-positive that kept broken pods 'healthy'.
+          res.writeHead(health.status === 'ok' ? 200 : 503);
           res.end(JSON.stringify(health));
           return;
         }

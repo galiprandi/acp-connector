@@ -9,6 +9,7 @@ import {
 } from 'node-telegram-bot-api';
 import { fromPath } from 'node-telegram-bot-api/node';
 import { log } from '../logger.js';
+import { ErrorDedup } from './dedup.js';
 import { tryC, withRetry } from './retry.js';
 import type {
   ChatId,
@@ -176,9 +177,12 @@ export class TelegramTransport implements PlatformTransport {
     this.bot.stop();
   }
 
+  private readonly dedup = new ErrorDedup();
+
   private _track(e: TransportError): void {
     this.lastError = { kind: e.kind, message: e.message, at: Date.now() };
-    log.warn(`telegram ${e.kind}: ${e.message}`);
+    const line = this.dedup.track(e.kind, e.message);
+    if (line !== null) log.warn(`telegram ${e.kind}: ${line}`);
   }
 
   health(): TransportHealth {

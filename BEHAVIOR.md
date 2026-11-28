@@ -265,9 +265,12 @@
 - /sessions rm without arg shows usage
 - /sessions when not supported sends error
 - /stop clears the queue
+- /stop does not escalate when the turn ends in time
+- /stop escalates to agent restart when the turn ignores cancellation
 - /stop on cancel error sends error message
 - /stop resolves a pending permission as cancelled
-- /stop when busy cancels the agent
+- /stop twice does not cancel twice
+- /stop when busy requests cancellation, confirms when the turn ends
 - /stop when idle responds nothing to stop
 - a real mode configOption wins over the synthetic one
 - allows permission callbacks from allowlisted users in groups
@@ -438,7 +441,7 @@
 
 ## Module: DiscordBot
 - /stop clears the queue
-- /stop when busy cancels the agent
+- /stop when busy requests cancellation, confirms when the turn ends
 - /stop when idle responds nothing to stop
 - allows permission interactions from allowlisted users in guilds
 - allows permission interactions in DMs without allowlist

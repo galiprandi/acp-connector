@@ -350,6 +350,45 @@ describe('TelegramTransport', () => {
     expect(url).toBe('https://api.telegram.org/file/bottok/doc/file.pdf');
   });
 
+  it('deduplicates repeated identical error logs within the window', async () => {
+    const { log } = await import('../src/logger');
+    const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
+    try {
+      const tg = fakeTelegramLike();
+      tg.api.sendChatAction.mockRejectedValue(new Error('Network request failed'));
+      const t = new TelegramTransport(tg, 'tok');
+      // The typing loop floods this every 4s — simulate 10 repetitions
+      for (let i = 0; i < 10; i++) await t.typing(1);
+      const flood = warn.mock.calls.filter((c) => String(c[0]).includes('Network request failed'));
+      expect(flood).toHaveLength(1);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('logs again with a suppression count after the dedup window passes', async () => {
+    vi.useFakeTimers();
+    try {
+      const { log } = await import('../src/logger');
+      const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
+      const tg = fakeTelegramLike();
+      tg.api.sendChatAction.mockRejectedValue(new Error('Network request failed'));
+      const t = new TelegramTransport(tg, 'tok');
+      await t.typing(1);
+      await t.typing(1);
+      await t.typing(1);
+      expect(warn).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(61_000);
+      await t.typing(1);
+      expect(warn).toHaveBeenCalledTimes(2);
+      const second = String(warn.mock.calls[1][0]);
+      expect(second).toContain('x2');
+      warn.mockRestore();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('health recovers to ok after the error ages out', async () => {
     const tg = fakeTelegramLike();
     const t = new TelegramTransport(tg, 'tok');

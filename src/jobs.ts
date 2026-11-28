@@ -32,6 +32,12 @@ export interface Job {
   enabled: boolean;
   managed: JobManaged;
   chatId?: number | string;
+  /**
+   * Owning platform ('telegram', 'discord') — captured when the job is
+   * created from a chat. Delivery routes only to that platform's bot;
+   * jobs without one (legacy, agent-created) fall back to inference.
+   */
+  platform?: string;
   createdAt: string;
 }
 
@@ -48,7 +54,12 @@ const JOBS_LIST_TTL_MS = 10 * 60 * 1000;
 /** Max leading tokens tried as the "when" part of `/jobs add`. */
 const MAX_WHEN_TOKENS = 8;
 
-type EnqueueFn = (text: string, chatId: number | string, source: 'job' | 'agent-job') => void;
+type EnqueueFn = (
+  text: string,
+  chatId: number | string,
+  source: 'job' | 'agent-job',
+  platform?: string
+) => void;
 type SendFn = (chatId: number | string, text: string) => Promise<void>;
 
 export interface JobManagerOptions {
@@ -394,6 +405,7 @@ export class JobManager {
     name?: string;
     managed?: JobManaged;
     chatId?: number | string;
+    platform?: string;
     enabled?: boolean;
   }): Job {
     const managed = input.managed ?? 'operator';
@@ -431,6 +443,7 @@ export class JobManager {
       enabled: input.enabled !== false,
       managed,
       chatId: input.chatId,
+      platform: input.platform,
       createdAt: new Date(this.now()).toISOString(),
     };
     this.jobs.push(job);
@@ -605,10 +618,10 @@ export class JobManager {
       // Agent jobs are remote content: prefix so a leading "/" is never
       // parsed as a bridge command, and flag the source accordingly.
       const label = job.name ?? job.id;
-      this.enqueue(`[Agent job ${label}] ${job.prompt}`, chatId, 'agent-job');
+      this.enqueue(`[Agent job ${label}] ${job.prompt}`, chatId, 'agent-job', job.platform);
       return;
     }
-    this.enqueue(job.prompt, chatId, 'job');
+    this.enqueue(job.prompt, chatId, 'job', job.platform);
   }
 
   // ------------------------------------------------------------ scheduling
@@ -698,7 +711,7 @@ export class JobManager {
     return { job };
   }
 
-  async handleCommand(text: string, chatId: number | string): Promise<boolean> {
+  async handleCommand(text: string, chatId: number | string, platform?: string): Promise<boolean> {
     if (!text.startsWith('/jobs')) return false;
     // Only the exact command or `/jobs <sub>` — not `/jobsfoo`.
     if (!/^\/jobs(\s|$)/.test(text)) return false;
@@ -711,7 +724,7 @@ export class JobManager {
       case 'list':
         return this._cmdList(chatId);
       case 'add':
-        return this._cmdAdd(rest, chatId);
+        return this._cmdAdd(rest, chatId, platform);
       case 'run':
       case 'toggle':
       case 'rm':
@@ -873,7 +886,11 @@ export class JobManager {
     );
   }
 
-  private async _cmdAdd(rest: string, chatId: number | string): Promise<boolean> {
+  private async _cmdAdd(
+    rest: string,
+    chatId: number | string,
+    platform?: string
+  ): Promise<boolean> {
     const parsed = this._parseAdd(rest);
     if (parsed.error || !parsed.job) {
       await this.sendMessage(chatId, parsed.error ?? this._usage());
@@ -883,7 +900,10 @@ export class JobManager {
       const job = this.create({
         ...parsed.job,
         managed: 'operator',
-        chatId: Number(chatId) || chatId,
+        // Stored as-is: Number() coercion would corrupt Discord snowflakes
+        // (>2^53). The platform tag routes delivery to the right bot.
+        chatId,
+        platform,
       });
       await this.sendMessage(
         chatId,

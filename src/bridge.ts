@@ -20,6 +20,7 @@ import { log, setLogLevel } from './logger.js';
 import { LoopbackBot } from './loopback.js';
 import { MediaHandler } from './media.js';
 import { AuditLog, NetworkStore } from './network.js';
+import { routeTargets } from './routing.js';
 import { migrateLegacyState, StateStore } from './state.js';
 import { createTranscriber, deleteAfterTranscribe } from './transcriber.js';
 import { createDiscordTransport } from './transport/discord.js';
@@ -82,6 +83,25 @@ export async function run(): Promise<void> {
   // to real platform chat ids. Fed by every inbound user message.
   const aliasDir = new AliasDirectory(store);
 
+  // Delivery routing: pick the ONE bot owning a chat — never broadcast.
+  // A Telegram chatId delivered to Discord (or vice versa) cross-posts
+  // garbage and throws transport errors. Explicit platform wins, then
+  // allowlist inference, then the first bot (legacy/headless fallback).
+  const routeBots = (
+    pool: PlatformBot[],
+    chatId: string | number,
+    platform?: string
+  ): PlatformBot[] =>
+    routeTargets(
+      pool.map((b) => ({
+        platform: b.platform ?? 'unknown',
+        ownsChat: (id: string | number) => b.ownsChat?.(id) ?? false,
+        bot: b,
+      })),
+      chatId,
+      platform
+    ).map((t) => t.bot);
+
   // Scheduled jobs: one-shot, recurring (cron) and manual — the unified
   // replacement for reminders + cron + routines. Agent-owned jobs fire
   // as remote content ('agent-job'); operator jobs keep authority.
@@ -90,15 +110,27 @@ export async function run(): Promise<void> {
     allowedChatIds: jobAllowedIds,
     timezone: config.timezone,
     canDeliver: () => !!acp?.session && jobAllowedIds.length > 0,
-    enqueue: (text, chatId, source) => {
-      // Enqueue to all bots — each will process if chatId matches.
-      for (const bot of bots) {
-        bot.enqueuePrompt(text, chatId, undefined, undefined, source);
+    enqueue: (text, chatId, source, platform) => {
+      for (const bot of routeBots(bots, chatId, platform)) {
+        // Contain per-bot failures: a rejecting enqueue (transport echo,
+        // platform bug) must never surface as an unhandled rejection or
+        // skip the remaining targets.
+        void bot
+          .enqueuePrompt(text, chatId, undefined, undefined, source)
+          ?.catch((err: unknown) => {
+            log.warn(`enqueue to ${bot.platform ?? 'unknown'} failed: ${(err as Error).message}`);
+          });
       }
     },
     sendMessage: async (chatId, text) => {
-      for (const bot of bots) {
-        await bot.sendMessage(chatId, text);
+      for (const bot of routeBots(bots, chatId)) {
+        try {
+          await bot.sendMessage(chatId, text);
+        } catch (err) {
+          log.warn(
+            `sendMessage via ${bot.platform ?? 'unknown'} failed: ${(err as Error).message}`
+          );
+        }
       }
     },
   });
@@ -365,7 +397,7 @@ export async function run(): Promise<void> {
     if (bot instanceof BaseBot) bot.httpCommandsAllowed = httpCommandsAllowed;
     bot.setWebhooks?.(webhooks);
     bot.setCommandHandler((text, chatId) =>
-      jobManager.handleCommand(text, chatId).then(async (handled) => {
+      jobManager.handleCommand(text, chatId, bot.platform).then(async (handled) => {
         if (handled) return true;
         return a2aManager ? a2aManager.handleCommand(text, chatId) : false;
       })
@@ -410,11 +442,30 @@ export async function run(): Promise<void> {
         bot.enqueuePrompt(text, chatTarget, blocks, onComplete, 'http');
       }
     },
-    getHealth: () => ({
-      status: 'ok',
-      agent: !!acp.session,
-      session: acp.sessionId,
-    }),
+    getHealth: () => {
+      // Honest liveness: the agent is healthy only while its child
+      // process runs — acp.session survives process death and reported
+      // dead bridges as healthy (Docker kept the pod up, bots went mute).
+      const alive = acp.agentAlive();
+      const platforms = bots.map((b) => b.getHealthInfo?.()).filter(Boolean);
+      return {
+        status: alive ? 'ok' : 'degraded',
+        agent: alive,
+        agentPid: alive ? (acp.proc?.pid ?? null) : null,
+        session: acp.sessionId,
+        restartCount: acp.restartCount,
+        busy: platforms.some((p) => p?.busy) ?? false,
+        cancelPending: platforms.some((p) => p?.cancelPending) ?? false,
+        queueLen: platforms.reduce((n, p) => n + (p?.queueLen ?? 0), 0),
+        lastTurnEndAt:
+          platforms
+            .map((p) => p?.lastTurnEndAt)
+            .filter(Boolean)
+            .sort()
+            .pop() ?? null,
+        platforms,
+      };
+    },
   });
 
   // Notify all allowed chats when the agent process dies — each platform

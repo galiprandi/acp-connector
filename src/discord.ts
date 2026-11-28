@@ -132,6 +132,11 @@ export class DiscordBot extends BaseBot {
     return this.allowedChannelIds.has(channelId);
   }
 
+  /** Platform routing: true when this chatId belongs to this bot's allowlist. */
+  ownsChat(chatId: string | number): boolean {
+    return this.allowedChannelIds.has(String(chatId));
+  }
+
   protected _currentChannel(): string | number | null {
     return this.currentChannelId;
   }

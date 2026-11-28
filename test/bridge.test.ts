@@ -144,9 +144,16 @@ vi.mock('../src/acp-client.ts', () => ({
     sessionId = mockAcpClient.sessionId;
     modes = mockAcpClient.modes;
     session = mockAcpClient.session;
+    proc: { exitCode: number | null; pid?: number } | null = { exitCode: null, pid: 4321 };
+    restartCount = 0;
+    agentAlive(): boolean {
+      return this.proc !== null && this.proc.exitCode === null;
+    }
     onPermission: ((params: unknown) => Promise<unknown>) | null = null;
     constructor() {
-      lastAcpInstance = this as unknown as MockAcpInstance;
+      lastAcpInstance = this as unknown as MockAcpInstance & {
+        proc: { exitCode: number | null; pid?: number } | null;
+      };
     }
   },
 }));
@@ -159,12 +166,28 @@ vi.mock('../src/bot.ts', () => ({
     onCommand: ((text: string, chatId: number | string) => Promise<boolean>) | null = null;
     hasActivePrompt = mockBot.hasActivePrompt;
     setMediaHandler = mockBot.setMediaHandler;
+    platform = 'telegram';
+    getHealthInfo() {
+      return {
+        platform: 'telegram',
+        busy: false,
+        busySince: null,
+        queueLen: 0,
+        lastTurnEndAt: null,
+        cancelPending: false,
+      };
+    }
+    private ids: Set<number>;
+    ownsChat(chatId: string | number): boolean {
+      return this.ids.has(Number(chatId));
+    }
     setCommandHandler(fn: (text: string, chatId: number | string) => Promise<boolean>): void {
       this.onCommand = fn;
       mockBot.setCommandHandler(fn);
     }
     _handlePermission = mockBot._handlePermission;
-    constructor() {
+    constructor(opts: { allowedChatIds: number[] }) {
+      this.ids = new Set(opts.allowedChatIds);
       lastBotInstance = this as unknown as MockBotInstance;
     }
   },
@@ -178,12 +201,28 @@ vi.mock('../src/discord.ts', () => ({
     onCommand: ((text: string, chatId: number | string) => Promise<boolean>) | null = null;
     hasActivePrompt = mockDiscordBot.hasActivePrompt;
     setMediaHandler = mockDiscordBot.setMediaHandler;
+    platform = 'discord';
+    getHealthInfo() {
+      return {
+        platform: 'discord',
+        busy: false,
+        busySince: null,
+        queueLen: 0,
+        lastTurnEndAt: null,
+        cancelPending: false,
+      };
+    }
+    private ids: Set<string>;
+    ownsChat(chatId: string | number): boolean {
+      return this.ids.has(String(chatId));
+    }
     setCommandHandler(fn: (text: string, chatId: number | string) => Promise<boolean>): void {
       this.onCommand = fn;
       mockDiscordBot.setCommandHandler(fn);
     }
     _handlePermission = mockDiscordBot._handlePermission;
-    constructor() {
+    constructor(opts: { allowedChannelIds: string[] }) {
+      this.ids = new Set(opts.allowedChannelIds.map(String));
       lastBotInstance = this as unknown as MockBotInstance;
     }
   },
@@ -306,6 +345,58 @@ describe('bridge', () => {
     expect(lastJobManagerArgs?.allowedChatIds).toContain(snowflake);
   });
 
+  it('routes job delivery only to the owning platform bot, never broadcast', async () => {
+    mockConfig = {
+      agentCmd: 'acp-agent serve',
+      platforms: {
+        telegram: { token: 'tg-token', allowedChatIds: [123] },
+        discord: { token: 'dc-token', allowedChannelIds: ['123456789012345678'] },
+      },
+    };
+    await run();
+    mockBot.enqueuePrompt.mockClear();
+    mockDiscordBot.enqueuePrompt.mockClear();
+
+    // Explicit platform (job created in a telegram chat)
+    lastJobManagerArgs?.enqueue('job prompt', 123, 'job', 'telegram');
+    expect(mockBot.enqueuePrompt).toHaveBeenCalledTimes(1);
+    expect(mockDiscordBot.enqueuePrompt).not.toHaveBeenCalled();
+    mockBot.enqueuePrompt.mockClear();
+
+    // Explicit discord platform
+    lastJobManagerArgs?.enqueue('job prompt', '123456789012345678', 'job', 'discord');
+    expect(mockDiscordBot.enqueuePrompt).toHaveBeenCalledTimes(1);
+    expect(mockBot.enqueuePrompt).not.toHaveBeenCalled();
+    mockDiscordBot.enqueuePrompt.mockClear();
+
+    // Legacy job without platform — inferred by allowlist ownership
+    lastJobManagerArgs?.enqueue('job prompt', '123456789012345678', 'job');
+    expect(mockDiscordBot.enqueuePrompt).toHaveBeenCalledTimes(1);
+    expect(mockBot.enqueuePrompt).not.toHaveBeenCalled();
+    mockDiscordBot.enqueuePrompt.mockClear();
+
+    lastJobManagerArgs?.enqueue('job prompt', 123, 'job');
+    expect(mockBot.enqueuePrompt).toHaveBeenCalledTimes(1);
+    expect(mockDiscordBot.enqueuePrompt).not.toHaveBeenCalled();
+  });
+
+  it('routes job sendMessage only to the owning platform bot', async () => {
+    mockConfig = {
+      agentCmd: 'acp-agent serve',
+      platforms: {
+        telegram: { token: 'tg-token', allowedChatIds: [123] },
+        discord: { token: 'dc-token', allowedChannelIds: ['123456789012345678'] },
+      },
+    };
+    await run();
+    mockBot.sendMessage.mockClear();
+    mockDiscordBot.sendMessage.mockClear();
+
+    await lastJobManagerArgs?.sendMessage('123456789012345678', 'reply');
+    expect(mockDiscordBot.sendMessage).toHaveBeenCalledTimes(1);
+    expect(mockBot.sendMessage).not.toHaveBeenCalled();
+  });
+
   it('routes permission to the bot with an active prompt (Discord), not the first bot (TG)', async () => {
     mockConfig = {
       agentCmd: 'acp-agent serve',
@@ -325,6 +416,39 @@ describe('bridge', () => {
 
     expect(mockDiscordBot._handlePermission).toHaveBeenCalledTimes(1);
     expect(mockBot._handlePermission).not.toHaveBeenCalled();
+  });
+
+  it('health reports agent alive with pid and ok status while the process runs', async () => {
+    mockConfig = { ...validConfig };
+    await run();
+    const health = lastHttpServerArgs?.getHealth?.() as Record<string, unknown>;
+    expect(health.status).toBe('ok');
+    expect(health.agent).toBe(true);
+    expect(health.agentPid).toBe(4321);
+    expect(health.restartCount).toBe(0);
+    expect(Array.isArray(health.platforms)).toBe(true);
+  });
+
+  it('health reports degraded when the agent process is dead', async () => {
+    mockConfig = { ...validConfig };
+    await run();
+    const acp = lastAcpInstance as unknown as {
+      proc: { exitCode: number | null; pid?: number } | null;
+    };
+    if (acp.proc) acp.proc.exitCode = 134;
+    const health = lastHttpServerArgs?.getHealth?.() as Record<string, unknown>;
+    expect(health.agent).toBe(false);
+    expect(health.status).toBe('degraded');
+  });
+
+  it('health reports degraded when there is no agent process at all', async () => {
+    mockConfig = { ...validConfig };
+    await run();
+    const acp = lastAcpInstance as unknown as { proc: unknown };
+    acp.proc = null;
+    const health = lastHttpServerArgs?.getHealth?.() as Record<string, unknown>;
+    expect(health.agent).toBe(false);
+    expect(health.status).toBe('degraded');
   });
 
   // --- HTTP hardening (plan 003) ---

@@ -132,6 +132,8 @@ export abstract class BaseBot implements PlatformBot {
   protected cancelTimeoutMs: number;
   /** Active cancellation: set by /stop, cleared when the turn settles. */
   protected cancelState: { requestedAt: number; timer: NodeJS.Timeout } | null;
+  protected busySince: number | null;
+  protected lastTurnEndAt: number | null;
   /** Most recent prompt-processing failure — surfaced by /status. */
   private lastError: { message: string; at: number } | null;
   /** Transport health for /status — subclasses with a transport override it. */
@@ -176,6 +178,8 @@ export abstract class BaseBot implements PlatformBot {
     this.onPrompt = onPrompt;
     this.queue = [];
     this.busy = false;
+    this.busySince = null;
+    this.lastTurnEndAt = Date.now();
     this.currentMessageId = null;
     this.streamBuffer = '';
     this.streamTimer = null;
@@ -198,6 +202,8 @@ export abstract class BaseBot implements PlatformBot {
     this.permissionTimeoutMs = permissionTimeoutMs ?? 10 * 60_000;
     this.cancelTimeoutMs = cancelTimeoutMs ?? 30_000;
     this.cancelState = null;
+    this.busySince = null;
+    this.lastTurnEndAt = null;
   }
 
   abstract start(): Promise<void>;
@@ -212,6 +218,10 @@ export abstract class BaseBot implements PlatformBot {
    * platform supports it.
    */
   async sendMessage(chatId: number | string, text: string): Promise<void> {
+    if (!this.ownsChat(chatId)) {
+      log.warn(`dropping sendMessage to foreign chat ${this._maskId(chatId)} — not in allowlist`);
+      return;
+    }
     const chunks = this._chunkText(text);
     let replyToId: number | string | undefined;
     for (const chunk of chunks) {
@@ -300,6 +310,44 @@ export abstract class BaseBot implements PlatformBot {
     messageId: string | number
   ): Promise<void>;
   protected abstract _currentChannel(): string | number | null;
+
+  /**
+   * Delivery routing + allowlist defense: true when this chatId belongs to
+   * this bot. Platforms with an allowlist override it; the default is open
+   * (test harnesses, single-platform headless use).
+   */
+  ownsChat(_chatId: string | number): boolean {
+    return true;
+  }
+
+  /** Masked chat id for logs — last 4 chars only, never the full id. */
+  protected _maskId(chatId: string | number): string {
+    const raw = String(chatId);
+    return raw.length <= 4 ? '****' : `…${raw.slice(-4)}`;
+  }
+
+  /**
+   * Health snapshot for /health aggregation — busy state, queue depth and
+   * cancel-pending as observed from inside the queue machine.
+   */
+  getHealthInfo(): {
+    platform: string;
+    busy: boolean;
+    busySince: string | null;
+    queueLen: number;
+    lastTurnEndAt: string | null;
+    cancelPending: boolean;
+  } {
+    return {
+      platform: this.platformName,
+      busy: this.busy,
+      busySince: this.busySince === null ? null : new Date(this.busySince).toISOString(),
+      queueLen: this.queue.length,
+      lastTurnEndAt:
+        this.lastTurnEndAt === null ? null : new Date(this.lastTurnEndAt).toISOString(),
+      cancelPending: this.cancelState !== null,
+    };
+  }
   protected abstract _handleBuiltinCommand(
     text: string,
     channelId: string | number
@@ -940,6 +988,15 @@ export abstract class BaseBot implements PlatformBot {
     onChunk?: (chunk: string) => void
   ): Promise<void> {
     if (!chatId) return;
+    // Allowlist defense in depth: routing should never deliver cross-platform,
+    // but even if a caller does, a foreign chatId must never reach the queue.
+    if (!this.ownsChat(chatId)) {
+      log.warn(
+        `dropping ${source ?? 'direct'} prompt for foreign chat ${this._maskId(chatId)} — not in allowlist`
+      );
+      onComplete?.('', 'chat not in allowlist');
+      return;
+    }
     // Commands are processed for user messages and first-class operator
     // entry points (jobs, http when opted in) — agent-job prompts, a2a
     // prompts and non-opted http prompts are remote content: agent input,
@@ -959,7 +1016,12 @@ export abstract class BaseBot implements PlatformBot {
       const label = `[${source}]`;
       const preview = text.slice(0, 200).replace(/\n/g, ' ');
       const suffix = text.length > 200 ? '…' : '';
-      await this._sendPlain(`${icon} ${label} ${preview}${suffix}`, chatId);
+      // Echo is best-effort UX — a transport failure here must never
+      // block the actual enqueue (a broken echo killed job delivery in
+      // production when the transport rejected the chat).
+      await this._sendPlain(`${icon} ${label} ${preview}${suffix}`, chatId).catch((err) => {
+        log.warn(`echo for ${source} prompt failed: ${(err as Error).message}`);
+      });
     }
     if (this.queue.length >= MAX_QUEUE) {
       log.warn(`prompt queue full (${MAX_QUEUE}), dropping ${source ?? 'user'} prompt`);
@@ -1016,6 +1078,7 @@ export abstract class BaseBot implements PlatformBot {
       this._clearQueuedReaction(channelId, item.messageId).catch(() => {});
     }
     this.busy = true;
+    this.busySince = Date.now();
     this.streamBuffer = '';
     this.currentMessageId = null;
     this.streamDirty = false;
@@ -1129,6 +1192,9 @@ export abstract class BaseBot implements PlatformBot {
     this._stopTypingLoop();
     this._sendTypingIndicator();
     this.typingTimer = setInterval(() => {
+      // A cancel is in flight — stop refreshing the indicator and let the
+      // last one expire (~5s). The user already knows it's stopping.
+      if (this.cancelState) return;
       this._sendTypingIndicator();
     }, 4000);
     this.typingTimer.unref?.();

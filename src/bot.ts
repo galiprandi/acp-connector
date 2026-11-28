@@ -44,6 +44,17 @@ export interface PlatformBot {
   defaultChatTarget?(): { platform: string; chatId: string | number } | null;
   /** Platform label ('telegram', 'discord') for alias routing. */
   readonly platform?: string;
+  /** True when this chatId belongs to this bot's own allowlist — delivery routing. */
+  ownsChat?(chatId: string | number): boolean;
+  /** Health snapshot for /health aggregation. */
+  getHealthInfo?(): {
+    platform: string;
+    busy: boolean;
+    busySince: string | null;
+    queueLen: number;
+    lastTurnEndAt: string | null;
+    cancelPending: boolean;
+  };
   notifyAgentExit(code: number | null): Promise<void>;
   hasActivePrompt(): boolean;
   setMediaHandler(handler: MediaHandler): void;
@@ -181,6 +192,11 @@ export class BridgeBot extends BaseBot {
   }
 
   private _isAllowed(chatId: ChatId): boolean {
+    return this.allowedChatIds.has(Number(chatId));
+  }
+
+  /** Platform routing: true when this chatId belongs to this bot's allowlist. */
+  ownsChat(chatId: string | number): boolean {
     return this.allowedChatIds.has(Number(chatId));
   }
 
