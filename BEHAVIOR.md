@@ -371,9 +371,15 @@
 - /queue on empty queue reports empty
 - /queue rm with invalid index shows usage
 - /status appends the session title when the agent lists it
+- /status busy line shows duration, cancel pending and queue depth
+- /status falls back to its own transport health without a summary
 - /status includes jobs and a2a summaries when provided
-- /status reports agent state, session, queue and uptime
+- /status omits the model line pieces the agent does not expose
+- /status renders the monitoring layout: version, state, model, agent, memory, session
+- /status shows cancel pending while a stop is in flight
+- /status shows session activity age when the session list has updatedAt
 - /status still answers when session/list is unsupported
+- /status uses the bridge-injected transports summary when present
 - reports message handler errors without rejecting
 - sendMessage prefers line boundaries when no paragraph break fits
 - sendMessage prefers paragraph boundaries over hard cuts
@@ -419,6 +425,7 @@
 - health reports agent alive with pid and ok status while the process runs
 - health reports degraded when the agent process is dead
 - health reports degraded when there is no agent process at all
+- injects an aggregated transports summary into every bot
 - keeps a /prompt chatId present in the platform allowlist
 - preserves Discord Snowflake channel IDs for job allowedChatIds
 - refuses to start when http is enabled on a non-loopback host without an auth token

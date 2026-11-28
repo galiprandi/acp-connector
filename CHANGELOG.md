@@ -5,6 +5,22 @@ All notable changes to acp-connector will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.22.0] - 2026-11-28
+
+### Added
+- **Monitoring-oriented `/status`**: one emoji per line — bridge version + uptime, state (`🔴 busy 12m · cancel pending 45s · queue 2` makes hung turns visible at a glance), model + mode + thought level from session config options, agent name/version captured from the ACP handshake + protocol version + child pid, heap/rss memory + agent restart count, session id + title + last-activity age, bridge-wide transport health across all platforms, jobs + a2a summary
+- **Honest `/health`**: agent liveness now comes from the child process (`exitCode`), not the surviving session object — and the probe returns **HTTP 503 when the agent is dead**, so Docker/watchdogs restart broken pods instead of reporting them healthy. Adds `agentPid`, `restartCount`, `busy`/`busySince`, `queueLen`, `lastTurnEndAt`, `cancelPending`, per-platform detail and `memory.heapUsed`/`rss` per probe — the data to distinguish a real leak from one-off peak retention
+- **Structured logging**: every line carries an ISO timestamp; turn lifecycle events (`turn started`/`ended` with stopReason + duration/`failed`/`cancel requested`) log with platform, masked chat and source context — production timelines can finally be reconstructed
+- **`permissionTimeoutMinutes` config** (default 10): unanswered permission requests auto-cancel. Permissions block the agent on the bridge's RPC response — a prompt nobody clicked used to hang the turn (and the busy flag) forever, the most likely cause of the observed production deadlock
+- **`cancelTimeoutSeconds` config** (default 30): `/stop` now reports `⏳ Stop requested…` immediately and `⏹ Stopped.` only when the turn actually settles — escalating to an agent process restart when the agent ignores cancellation
+
+### Fixed
+- **Agent processes orphaned on restart**: the child is now spawned in its own process group and termination signals the whole group (SIGTERM → SIGKILL escalation, verified by group emptiness — the shell wrapper dying instantly said nothing about the agent). `restart()` waits for real death before respawning; two agents can no longer run side by side
+- **`/stop` deadlock**: pending permission requests are resolved as `cancelled` when stopping — the bridge was simultaneously the cause and the victim of the hang (the agent blocked waiting for the bridge's RPC answer while the bridge waited for the agent)
+- **Cross-platform job delivery**: jobs capture their origin platform and chatId uncoerced; delivery routes to exactly one owning bot (explicit platform → allowlist inference → first-bot legacy fallback) instead of broadcasting a Telegram chatId to Discord. `enqueuePrompt`/`sendMessage` drop foreign chatIds as defense in depth, injected-prompt echo is best-effort (a broken transport no longer blocks the enqueue), and fanout rejections are contained per bot — no more `Unhandled rejection (kept alive): Channel not found`
+- **Transport error floods**: repeated identical errors (the typing loop firing every 4s on a dead network, ~900 lines/hour) collapse within a 60s window with a suppression count; typing indicators stop refreshing as soon as a cancel is pending
+- **Unbounded discord.js caches**: cached messages older than 30min are swept every 5min — long-running bots no longer grow without bound (streaming edits are unaffected)
+
 ## [0.21.1] - 2026-11-20
 
 ### Fixed
