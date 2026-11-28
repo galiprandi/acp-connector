@@ -36,6 +36,7 @@ interface DiscordBotOpts {
   timezone?: string;
   jobsSummary?: () => string | null;
   networkSummary?: () => string | null;
+  transportsSummary?: () => string | null;
   /** Auto-cancel unanswered permission requests after this many ms (0 = never). */
   permissionTimeoutMs?: number;
   /** Ms before an ignored cancellation escalates to an agent restart. */
@@ -69,6 +70,7 @@ export class DiscordBot extends BaseBot {
     timezone,
     jobsSummary,
     networkSummary,
+    transportsSummary,
     permissionTimeoutMs,
     cancelTimeoutMs,
   }: DiscordBotOpts) {
@@ -89,6 +91,7 @@ export class DiscordBot extends BaseBot {
       timezone,
       jobsSummary,
       networkSummary,
+      transportsSummary,
       permissionTimeoutMs,
       cancelTimeoutMs,
     });

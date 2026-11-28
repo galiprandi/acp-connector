@@ -107,6 +107,8 @@ export class AcpClient {
   restartCount: number;
   session: ActiveSession | null;
   protocolVersion: ProtocolVersion | null;
+  /** Agent identity from the initialize handshake (name/title/version). */
+  agentInfo: { name: string; title?: string | null; version: string } | null;
   sessionId: string | null;
   modes: SessionModeState | null | undefined;
   configOptions: SessionConfigOption[] | null;
@@ -149,6 +151,7 @@ export class AcpClient {
     this.restartCount = 0;
     this.session = null;
     this.protocolVersion = null;
+    this.agentInfo = null;
     this.sessionId = null;
     this.modes = null;
     this.configOptions = null;
@@ -244,6 +247,7 @@ export class AcpClient {
           clientCapabilities: {},
         });
         this.protocolVersion = initResult.protocolVersion;
+        this.agentInfo = initResult.agentInfo ?? null;
         this.promptCapabilities = initResult.agentCapabilities?.promptCapabilities || null;
         this.agentCapabilities = initResult.agentCapabilities || null;
 
@@ -552,6 +556,7 @@ export class AcpClient {
     }
     this.proc = null;
     this._ctx = null;
+    this.agentInfo = null;
     this.modes = null;
     this.configOptions = null;
     this.availableCommands = null;

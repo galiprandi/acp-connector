@@ -94,6 +94,10 @@ function createMockAcp(): MockAcp {
     setConfigOption: vi.fn(async () => {}),
     restart: vi.fn(async () => {}),
     sessionId: 'test-session-id',
+    protocolVersion: 1,
+    agentInfo: { name: 'affogato', title: 'Devin Agent', version: '3000.15.14' },
+    proc: { pid: 4321, exitCode: null },
+    restartCount: 2,
     modes: {
       currentModeId: 'default',
       availableModes: [
@@ -2073,21 +2077,148 @@ describe('/queue and /status', () => {
     expect(acp.prompt).toHaveBeenCalledTimes(1);
   });
 
-  it('/status reports agent state, session, queue and uptime', async () => {
+  it('/status renders the monitoring layout: version, state, model, agent, memory, session', async () => {
     const { bot } = createBot();
     await bot.start();
     const handler = onMessage;
     await handler({ chat: { id: 123 }, message_id: 1, text: '/status' });
     const call = mockT.send.mock.calls.find(
-      (c) => typeof c[1] === 'string' && c[1].includes('agent:')
+      (c) => typeof c[1] === 'string' && c[1].includes('acp-connector')
     );
     expect(call).toBeDefined();
-    expect(call[1]).toContain('acp-connector');
-    expect(call[1]).toContain('queue: 0 pending');
-    expect(call[1]).toContain('session:');
-    expect(call[1]).toContain('`test-session-id`');
-    expect(call[1]).toContain('up ');
-    expect(call[1]).toContain('`acp-agent serve`');
+    const lines = (call[1] as string).split('\n');
+    // line 1 — bridge version + uptime
+    expect(lines[0]).toMatch(/^📊 acp-connector v\d+\.\d+\.\d+ · up /);
+    // line 2 — state right below the version
+    expect(lines[1]).toMatch(/^🟢 idle · queue 0/);
+    // model line — brain emoji, configOptions category=model value
+    const model = lines.find((l) => l.startsWith('🧠'));
+    expect(model).toBeDefined();
+    expect(model).toContain('model-a');
+    expect(model).toContain('default'); // mode
+    // agent line — robot emoji, agentInfo title + version, protocol, pid
+    const agent = lines.find((l) => l.startsWith('🤖'));
+    expect(agent).toContain('Devin Agent 3000.15.14');
+    expect(agent).toContain('ACP v1');
+    expect(agent).toContain('pid 4321');
+    // memory line — heap/rss in MB + restart count
+    const mem = lines.find((l) => l.startsWith('💾'));
+    expect(mem).toMatch(/heap \d+MB \/ rss \d+MB · restarts 2/);
+    // session line
+    const session = lines.find((l) => l.startsWith('🆔'));
+    expect(session).toContain('test-session-id');
+    // one emoji per line, at the start
+    for (const l of lines) {
+      expect(l).toMatch(/^[\u{1F100}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}]/u);
+    }
+  });
+
+  it('/status busy line shows duration, cancel pending and queue depth', async () => {
+    const { bot, acp } = createBot();
+    await bot.start();
+    const handler = onMessage;
+    const unblock = blockAgent(acp);
+    await handler({ chat: { id: 123 }, message_id: 1, text: 'busy prompt' });
+    await vi.advanceTimersByTimeAsync(5 * 60_000 + 1000);
+    await handler({ chat: { id: 123 }, message_id: 2, text: '/status' });
+    const call = mockT.send.mock.calls.find(
+      (c) => typeof c[1] === 'string' && c[1].includes('acp-connector')
+    );
+    const lines = (call[1] as string).split('\n');
+    expect(lines[1]).toMatch(/^🔴 busy 5m/);
+    expect(lines[1]).toContain('queue 0');
+    expect(lines[1]).not.toContain('cancel pending');
+    unblock();
+    await vi.advanceTimersByTimeAsync(1000);
+  });
+
+  it('/status shows cancel pending while a stop is in flight', async () => {
+    const { bot, acp } = createBot();
+    await bot.start();
+    const handler = onMessage;
+    acp.nextUpdate.mockImplementation(async () => new Promise(() => {}));
+    await handler({ chat: { id: 123 }, message_id: 1, text: 'long work' });
+    await vi.advanceTimersByTimeAsync(200);
+    await bot._handleStopCommand(123);
+    await vi.advanceTimersByTimeAsync(10_000);
+    await handler({ chat: { id: 123 }, message_id: 2, text: '/status' });
+    const call = mockT.send.mock.calls.find(
+      (c) => typeof c[1] === 'string' && c[1].includes('acp-connector')
+    );
+    const lines = (call[1] as string).split('\n');
+    expect(lines[1]).toMatch(/^🔴 busy/);
+    expect(lines[1]).toMatch(/cancel pending 10s/);
+  });
+
+  it('/status omits the model line pieces the agent does not expose', async () => {
+    const { bot, acp } = createBot();
+    acp.configOptions = null;
+    acp.agentInfo = null;
+    await bot.start();
+    const handler = onMessage;
+    await handler({ chat: { id: 123 }, message_id: 1, text: '/status' });
+    const call = mockT.send.mock.calls.find(
+      (c) => typeof c[1] === 'string' && c[1].includes('acp-connector')
+    );
+    const lines = (call[1] as string).split('\n');
+    // no model config at all — mode alone still renders from modes
+    const model = lines.find((l) => l.startsWith('🧠'));
+    expect(model).toBeDefined();
+    expect(model).toContain('default');
+    expect(model).not.toContain('model-a');
+    // agent line degrades to protocol + pid without name/version
+    const agent = lines.find((l) => l.startsWith('🤖'));
+    expect(agent).toContain('ACP v1');
+    expect(agent).not.toContain('Devin Agent');
+  });
+
+  it('/status uses the bridge-injected transports summary when present', async () => {
+    const { bot } = createBot({
+      transportsSummary: () => 'telegram ok · discord degraded (rate_limited, 2m ago)',
+    });
+    await bot.start();
+    const handler = onMessage;
+    await handler({ chat: { id: 123 }, message_id: 1, text: '/status' });
+    const call = mockT.send.mock.calls.find(
+      (c) => typeof c[1] === 'string' && c[1].includes('acp-connector')
+    );
+    const line = (call[1] as string).split('\n').find((l) => l.startsWith('📡'));
+    expect(line).toBe('📡 telegram ok · discord degraded (rate_limited, 2m ago)');
+  });
+
+  it('/status falls back to its own transport health without a summary', async () => {
+    const { bot } = createBot();
+    await bot.start();
+    const handler = onMessage;
+    await handler({ chat: { id: 123 }, message_id: 1, text: '/status' });
+    const call = mockT.send.mock.calls.find(
+      (c) => typeof c[1] === 'string' && c[1].includes('acp-connector')
+    );
+    const line = (call[1] as string).split('\n').find((l) => l.startsWith('📡'));
+    expect(line).toContain('telegram ok');
+  });
+
+  it('/status shows session activity age when the session list has updatedAt', async () => {
+    const { bot, acp } = createBot();
+    acp.sessionId = 's1';
+    acp.listSessions.mockResolvedValue([
+      {
+        sessionId: 's1',
+        cwd: '/tmp',
+        title: 'Session 1',
+        updatedAt: new Date(Date.now() - 12 * 60_000).toISOString(),
+      },
+    ]);
+    await bot.start();
+    const handler = onMessage;
+    await handler({ chat: { id: 123 }, message_id: 1, text: '/status' });
+    const call = mockT.send.mock.calls.find(
+      (c) => typeof c[1] === 'string' && c[1].includes('acp-connector')
+    );
+    const session = (call[1] as string).split('\n').find((l) => l.startsWith('🆔'));
+    expect(session).toContain('s1');
+    expect(session).toContain('"Session 1"');
+    expect(session).toContain('active 12m ago');
   });
 
   it('/status includes jobs and a2a summaries when provided', async () => {
@@ -2099,10 +2230,13 @@ describe('/queue and /status', () => {
     const handler = onMessage;
     await handler({ chat: { id: 123 }, message_id: 1, text: '/status' });
     const call = mockT.send.mock.calls.find(
-      (c) => typeof c[1] === 'string' && c[1].includes('agent:')
+      (c) => typeof c[1] === 'string' && c[1].includes('acp-connector')
     );
-    expect(call[1]).toContain('⏰ 2 job(s) (1 once · 1 manual) — next "standup" in 3h');
-    expect(call[1]).toContain('🌐 a2a: 2 approved · 1 pending');
+    const line = (call[1] as string).split('\n').find((l) => l.startsWith('⏰'));
+    expect(line).toContain('2 job(s) (1 once · 1 manual) — next "standup" in 3h');
+    expect(line).toContain('a2a 2 approved · 1 pending');
+    // one emoji per line — a2a rides along without its own icon
+    expect(line).not.toContain('🌐');
   });
 
   it('/status appends the session title when the agent lists it', async () => {
@@ -2111,10 +2245,9 @@ describe('/queue and /status', () => {
     await bot.start();
     const handler = onMessage;
     await handler({ chat: { id: 123 }, message_id: 1, text: '/status' });
-    const call = mockT.send.mock.calls.find(
-      (c) => typeof c[1] === 'string' && c[1].includes('session:')
-    );
-    expect(call[1]).toContain('`s1` — "Session 1"');
+    const call = mockT.send.mock.calls.find((c) => typeof c[1] === 'string' && c[1].includes('🆔'));
+    expect(call[1]).toContain('s1');
+    expect(call[1]).toContain('"Session 1"');
   });
 
   it('/status still answers when session/list is unsupported', async () => {
@@ -2123,10 +2256,8 @@ describe('/queue and /status', () => {
     await bot.start();
     const handler = onMessage;
     await handler({ chat: { id: 123 }, message_id: 1, text: '/status' });
-    const call = mockT.send.mock.calls.find(
-      (c) => typeof c[1] === 'string' && c[1].includes('session:')
-    );
-    expect(call[1]).toContain('`test-session-id`');
+    const call = mockT.send.mock.calls.find((c) => typeof c[1] === 'string' && c[1].includes('🆔'));
+    expect(call[1]).toContain('test-session-id');
     expect(call[1]).not.toContain('Session 1');
   });
 

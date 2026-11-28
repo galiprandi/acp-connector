@@ -326,7 +326,12 @@
 - truncates the 👤 log preview to logPreviewLength
 - updates current mode on current_mode_update
 
+## Module: turn lifecycle logging
+- logs cancel requests with context
+- logs turn start and end with timestamp, platform and masked chat
+
 ## Module: health snapshot
+- clears busySince and stamps lastTurnEndAt when the turn settles
 - reports busySince while a prompt is processing and lastTurnEndAt after
 - reports cancelPending after /stop until the turn settles
 - reports idle with no busySince when nothing is processing
@@ -673,9 +678,12 @@
 - toggles and removes jobs by ref
 
 ## Module: logger
+- child context merges and omits undefined values
+- child logger adds context after the timestamp
 - debug level prints everything
 - defaults to info level (log + warn + error, no debug)
 - error level only prints errors
+- prefixes every line with an ISO timestamp
 - unknown level falls back to info
 
 ## Module: LoopbackBot
@@ -880,6 +888,9 @@
 - routes callback queries through the callback handler
 - routes inbound messages through normalize + handler
 - send maps to api.sendMessage with snake_case params
+
+## Module: discord client cache bounding
+- sweeps cached messages so long-running bots do not grow unbounded
 
 ## Module: mapDiscordError
 - maps network-shaped errors to network

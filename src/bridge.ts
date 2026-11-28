@@ -260,6 +260,31 @@ export async function run(): Promise<void> {
 
   // One-line summaries surfaced by /status. Evaluated lazily at command
   // time — a2aNetwork is still null when a2a is disabled.
+  // Bridge-wide transport view for /status: the operator asks in ONE
+  // chat and sees every platform's health, not just the answering bot's.
+  const fmtAge = (at: number): string => {
+    const mins = Math.floor((Date.now() - at) / 60000);
+    if (mins < 1) return 'just now';
+    if (mins < 60) return `${mins}m ago`;
+    const hours = Math.floor(mins / 60);
+    if (hours < 24) return `${hours}h ago`;
+    return `${Math.floor(hours / 24)}d ago`;
+  };
+  const transportsSummary = (): string | null => {
+    const parts: string[] = [];
+    for (const b of bots) {
+      const h = b.transportHealth?.();
+      if (!h) continue;
+      const label = b.platform ?? 'unknown';
+      if (h.ok) {
+        parts.push(`${label} ok`);
+      } else {
+        const detail = h.lastError ? ` (${h.lastError.kind}, ${fmtAge(h.lastError.at)})` : '';
+        parts.push(`${label} degraded${detail}`);
+      }
+    }
+    return parts.length > 0 ? parts.join(' · ') : null;
+  };
   const jobsSummary = () => jobManager.summary();
   const networkSummary = () => {
     if (!a2aNetwork) return null;
@@ -293,6 +318,7 @@ export async function run(): Promise<void> {
       timezone: config.timezone,
       jobsSummary,
       networkSummary,
+      transportsSummary,
     });
     bots.push(bot);
     primaryBot = bot;
@@ -321,6 +347,7 @@ export async function run(): Promise<void> {
       timezone: config.timezone,
       jobsSummary,
       networkSummary,
+      transportsSummary,
     });
     bots.push(bot);
     if (!primaryBot) primaryBot = bot;

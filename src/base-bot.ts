@@ -46,6 +46,9 @@ export interface BaseBotOpts {
   jobsSummary?: () => string | null;
   /** Optional one-line A2A summary for /status (peer counts). */
   networkSummary?: () => string | null;
+  /** Optional bridge-aggregated transport summary for /status — without it
+   *  the bot falls back to its own transport health. */
+  transportsSummary?: () => string | null;
   /** Auto-cancel unanswered permission requests after this many ms (0 = never). */
   permissionTimeoutMs?: number;
   /**
@@ -124,6 +127,7 @@ export abstract class BaseBot implements PlatformBot {
   private lastSessionList: { sessions: SessionInfo[]; at: number } | null;
   protected jobsSummary?: () => string | null;
   protected networkSummary?: () => string | null;
+  protected transportsSummary?: () => string | null;
   /** Outbound event webhooks — null when none are configured. */
   protected webhooks: WebhookEmitter | null = null;
   /** Auto-cancel window for unanswered permission requests (0 = never). */
@@ -162,6 +166,7 @@ export abstract class BaseBot implements PlatformBot {
     timezone,
     jobsSummary,
     networkSummary,
+    transportsSummary,
     permissionTimeoutMs,
     cancelTimeoutMs,
   }: BaseBotOpts) {
@@ -196,6 +201,7 @@ export abstract class BaseBot implements PlatformBot {
     this.lastSessionList = null;
     this.jobsSummary = jobsSummary;
     this.networkSummary = networkSummary;
+    this.transportsSummary = transportsSummary;
     this.lastError = null;
     this.permissionTimeoutMs = permissionTimeoutMs ?? 10 * 60_000;
     this.cancelTimeoutMs = cancelTimeoutMs ?? 30_000;
@@ -621,7 +627,7 @@ export abstract class BaseBot implements PlatformBot {
    */
   private async _sessionStatusLabel(): Promise<string> {
     const id = this.acp.sessionId;
-    if (!id) return '`none`';
+    if (!id) return 'none';
     const cached = this.lastSessionList;
     const fresh =
       cached && Date.now() - cached.at < BaseBot.SESSION_LIST_TTL_MS ? cached.sessions : null;
@@ -634,42 +640,119 @@ export abstract class BaseBot implements PlatformBot {
       sessions = await Promise.race([listReq, timeout]);
       if (sessions) this.lastSessionList = { sessions, at: Date.now() };
     }
-    const title = sessions?.find((s) => s.sessionId === id)?.title?.trim();
-    return title ? `\`${id}\` — "${title}"` : `\`${id}\``;
+    const entry = sessions?.find((s) => s.sessionId === id);
+    const title = entry?.title?.trim();
+    const parts = [id];
+    if (title) parts.push(`"${title}"`);
+    if (entry?.updatedAt) {
+      const age = this._formatSessionAge(entry.updatedAt);
+      if (age) parts.push(`active ${age}`);
+    }
+    return parts.join(' · ');
   }
 
   private async _handleStatusCommand(channelId: string | number): Promise<boolean> {
-    const uptimeMs = Date.now() - this.startedAt;
-    const mins = Math.floor(uptimeMs / 60000);
-    const hours = Math.floor(mins / 60);
-    const uptime = hours > 0 ? `${hours}h ${mins % 60}m` : `${mins}m`;
-    const state = this.busy ? 'busy' : 'idle';
-    const mode = this.acp.modes?.currentModeId || 'default';
-    const session = await this._sessionStatusLabel();
+    const uptime = this._fmtDuration(Date.now() - this.startedAt);
+    const lines: string[] = [`📊 acp-connector v${BRIDGE_VERSION} · up ${uptime}`];
+
+    // Line 2 — the hang signal: busy duration, cancel pendings, queue depth.
+    if (this.busy) {
+      const parts = [`🔴 busy ${this._fmtDuration(Date.now() - (this.busySince ?? Date.now()))}`];
+      if (this.cancelState) {
+        parts.push(
+          `cancel pending ${this._fmtDuration(Date.now() - this.cancelState.requestedAt)}`
+        );
+      }
+      parts.push(`queue ${this.queue.length}`);
+      lines.push(parts.join(' · '));
+    } else {
+      const parts = ['🟢 idle'];
+      if (this.lastTurnEndAt) {
+        parts.push(
+          `last turn ${this._formatSessionAge(new Date(this.lastTurnEndAt).toISOString())}`
+        );
+      }
+      parts.push(`queue ${this.queue.length}`);
+      lines.push(parts.join(' · '));
+    }
+
+    // Model line — configOptions matched by category with well-known id
+    // fallbacks (agents name them differently: effort/thought_level/
+    // reasoning_effort are all the same knob).
+    const opts = this.acp.configOptions ?? [];
+    const pick = (cat: string, ids: string[]): string | null => {
+      const hit = opts.find(
+        (o) => (o as { category?: string }).category === cat || ids.includes(o.id)
+      );
+      const v = hit?.currentValue;
+      return v === undefined || v === null ? null : String(v);
+    };
+    const model = pick('model', ['model']);
+    const mode = pick('mode', ['mode']) ?? this.acp.modes?.currentModeId ?? null;
+    const thought = pick('thought_level', [
+      'thought_level',
+      'effort',
+      'reasoning_effort',
+      'reasoningEffort',
+    ]);
+    const modelParts = [model, mode, thought ? `thought ${thought}` : null].filter(Boolean);
+    if (modelParts.length > 0) lines.push(`🧠 ${modelParts.join(' · ')}`);
+
+    // Agent identity — captured from the ACP initialize handshake.
+    const info = this.acp.agentInfo;
+    const agentParts: string[] = [];
+    if (info) agentParts.push(`${info.title ?? info.name} ${info.version}`);
+    if (this.acp.protocolVersion) agentParts.push(`ACP v${this.acp.protocolVersion}`);
+    const pid = this.acp.proc?.pid;
+    if (pid) agentParts.push(`pid ${pid}`);
+    if (agentParts.length > 0) lines.push(`🤖 ${agentParts.join(' · ')}`);
+
+    // Memory + restart count — the remote leak/stability watch.
+    const mem = process.memoryUsage();
+    lines.push(
+      `💾 heap ${Math.round(mem.heapUsed / 1048576)}MB / rss ${Math.round(mem.rss / 1048576)}MB · restarts ${this.acp.restartCount}`
+    );
+
+    // Session — id, title and last activity when the agent lists them.
+    lines.push(`🆔 ${await this._sessionStatusLabel()}`);
+
+    // Transports — bridge-aggregated view when injected, own health otherwise.
+    const summary = this.transportsSummary?.();
+    if (summary) {
+      lines.push(`📡 ${summary}`);
+    } else {
+      const health = this.transportHealth?.();
+      if (health) {
+        const detail = health.lastError
+          ? ` (${health.lastError.kind} — ${health.lastError.message.slice(0, 80)}, ${this._formatSessionAge(new Date(health.lastError.at).toISOString())})`
+          : '';
+        lines.push(`📡 ${this.platformName} ${health.ok ? 'ok' : 'degraded'}${detail}`);
+      }
+    }
+
     const jobs = this.jobsSummary?.() ?? null;
     const a2a = this.networkSummary?.() ?? null;
-    const lines = [
-      `🏷 acp-connector ${BRIDGE_VERSION} · ⏱ up ${uptime}`,
-      `🟢 agent: ${state} · ⚙️ mode: \`${mode}\``,
-      `🖥️ agent: \`${this.agentCmd}\``,
-      `🆔 session: ${session}`,
-      `📋 queue: ${this.queue.length} pending${jobs ? ` · ⏰ ${jobs}` : ''}`,
-    ];
-    const health = this.transportHealth?.();
-    if (health) {
-      const icon = health.ok ? '✅' : '⚠️';
-      const detail = health.lastError
-        ? ` (last: ${health.lastError.kind} — ${health.lastError.message.slice(0, 80)}, ${this._formatSessionAge(new Date(health.lastError.at).toISOString())})`
-        : '';
-      lines.push(`${icon} transport: ${health.ok ? 'ok' : 'degraded'}${detail}`);
+    if (jobs) {
+      lines.push(`⏰ ${jobs}${a2a ? ` · a2a ${a2a}` : ''}`);
+    } else if (a2a) {
+      lines.push(`🌐 ${a2a}`);
     }
+
     if (this.lastError) {
       const ago = this._formatSessionAge(new Date(this.lastError.at).toISOString());
       lines.push(`⚠️ last error: ${this.lastError.message.slice(0, 120)} (${ago})`);
     }
-    if (a2a) lines.push(`🌐 a2a: ${a2a}`);
     await this.sendMessage(channelId, lines.join('\n'));
     return true;
+  }
+
+  /** Compact duration: 10s, 5m, 3h 42m — for busy/uptime/cancel ages. */
+  private _fmtDuration(ms: number): string {
+    const secs = Math.floor(ms / 1000);
+    if (secs < 60) return `${secs}s`;
+    const mins = Math.floor(secs / 60);
+    if (mins < 60) return `${mins}m`;
+    return `${Math.floor(mins / 60)}h ${mins % 60}m`;
   }
 
   /**

@@ -137,15 +137,20 @@ describe.skipIf(!RUN)('e2e agent matrix', () => {
         expect(text).toContain('UTC:');
       });
 
-      it('/status reports agent state', async (ctx) => {
+      it('/status reports the monitoring layout', async (ctx) => {
         const c = cell(spec.id);
         if (!c.rt) return ctx.skip();
         const out = await c.rt.bot.cmd('/status');
         const text = out.map((m) => m.text ?? '').join('\n');
-        expect(text).toContain('agent:');
-        expect(text).toContain('session:');
-        expect(text).toContain('acp-connector');
-        expect(text).toContain('up ');
+        // bridge version + uptime, state right below, then the
+        // model/agent/memory/session lines of the monitoring layout
+        expect(text).toMatch(/📊 acp-connector v\d+\.\d+\.\d+ · up /);
+        expect(text).toMatch(/[🟢🔴] (idle|busy)/u);
+        expect(text).toContain('🧠');
+        expect(text).toContain('🤖');
+        expect(text).toContain('ACP v1');
+        expect(text).toMatch(/💾 heap \d+MB \/ rss \d+MB · restarts \d+/);
+        expect(text).toContain('🆔');
       });
 
       it('/queue lists the pending queue', async (ctx) => {

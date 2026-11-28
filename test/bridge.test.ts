@@ -134,6 +134,7 @@ interface MockBotInstance {
 
 let lastAcpInstance: MockAcpInstance | null = null;
 let lastBotInstance: MockBotInstance | null = null;
+let lastBotOpts: { transportsSummary?: () => string | null } | null = null;
 
 vi.mock('../src/acp-client.ts', () => ({
   AcpClient: class MockAcpClient {
@@ -186,8 +187,9 @@ vi.mock('../src/bot.ts', () => ({
       mockBot.setCommandHandler(fn);
     }
     _handlePermission = mockBot._handlePermission;
-    constructor(opts: { allowedChatIds: number[] }) {
+    constructor(opts: { allowedChatIds: number[]; transportsSummary?: () => string | null }) {
       this.ids = new Set(opts.allowedChatIds);
+      lastBotOpts = opts;
       lastBotInstance = this as unknown as MockBotInstance;
     }
   },
@@ -221,8 +223,9 @@ vi.mock('../src/discord.ts', () => ({
       mockDiscordBot.setCommandHandler(fn);
     }
     _handlePermission = mockDiscordBot._handlePermission;
-    constructor(opts: { allowedChannelIds: string[] }) {
+    constructor(opts: { allowedChannelIds: string[]; transportsSummary?: () => string | null }) {
       this.ids = new Set(opts.allowedChannelIds.map(String));
+      lastBotOpts = opts;
       lastBotInstance = this as unknown as MockBotInstance;
     }
   },
@@ -280,6 +283,7 @@ describe('bridge', () => {
     mockConfig = null;
     lastJobManagerArgs = null;
     lastHttpServerArgs = null;
+    lastBotOpts = null;
     intervalSpy = vi.spyOn(global, 'setInterval').mockImplementation(() => 0);
     onSpy = vi.spyOn(process, 'on').mockImplementation(() => process);
     exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => {
@@ -416,6 +420,20 @@ describe('bridge', () => {
 
     expect(mockDiscordBot._handlePermission).toHaveBeenCalledTimes(1);
     expect(mockBot._handlePermission).not.toHaveBeenCalled();
+  });
+
+  it('injects an aggregated transports summary into every bot', async () => {
+    mockConfig = {
+      agentCmd: 'acp-agent serve',
+      platforms: {
+        telegram: { token: 'tg-token', allowedChatIds: [123] },
+        discord: { token: 'dc-token', allowedChannelIds: ['999'] },
+      },
+    };
+    await run();
+    expect(lastBotOpts?.transportsSummary).toBeTypeOf('function');
+    // mock bots expose no transportHealth — aggregate degrades to null
+    expect(lastBotOpts?.transportsSummary?.()).toBeNull();
   });
 
   it('health reports agent alive with pid and ok status while the process runs', async () => {

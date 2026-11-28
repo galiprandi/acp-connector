@@ -84,6 +84,7 @@ interface BridgeBotOpts {
   timezone?: string;
   jobsSummary?: () => string | null;
   networkSummary?: () => string | null;
+  transportsSummary?: () => string | null;
   /** Auto-cancel unanswered permission requests after this many ms (0 = never). */
   permissionTimeoutMs?: number;
   /** Ms before an ignored cancellation escalates to an agent restart. */
@@ -119,6 +120,7 @@ export class BridgeBot extends BaseBot {
     timezone,
     jobsSummary,
     networkSummary,
+    transportsSummary,
     permissionTimeoutMs,
     cancelTimeoutMs,
   }: BridgeBotOpts) {
@@ -139,6 +141,7 @@ export class BridgeBot extends BaseBot {
       timezone,
       jobsSummary,
       networkSummary,
+      transportsSummary,
       permissionTimeoutMs,
       cancelTimeoutMs,
     });
