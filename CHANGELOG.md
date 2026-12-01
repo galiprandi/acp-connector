@@ -5,6 +5,16 @@ All notable changes to acp-connector will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.23.0] - 2026-12-01
+
+### Added
+- **Telegram polling never gives up**: a dead getUpdates pump used to be terminal — the process stayed alive and `/health` green while the bot was permanently deaf (a 30s restart race once cost 7h of downtime, unnoticed). The pump is now supervised: `409` conflicts retry forever with capped exponential backoff + jitter (10s/30s/1m/2m/5m), network/429/5xx use a faster lane (5s→2m ceiling), and `401`/`404` retry at most every 5 minutes while reporting error immediately. Any successful poll fully resets backoff and error state. Every retry logs attempt and next delay (`telegram poll failed (…), retry N in Xs`)
+- **Polling state in `/health`**: each platform entry now carries `pollingState` (`ok`/`degraded`/`error`), `lastSuccessfulPollAt`, `consecutiveFailures` and a short `lastError` classifier (no secrets). The overall `status` is the worst of agent liveness and polling supervision — `degraded` while retrying inside the 5-minute self-healing window, `error` when unlatched longer or auth-fatal
+
+### Changed
+- **`/health` HTTP semantics**: 503 now means intervention plausibly needed (`error` status or dead agent); self-healing polling degradation stays 200 — restarting a pod mid-backoff is what causes 409 races in the first place, and the supervisor recovers on its own. Fleet checks parsing the JSON body see the degraded status either way
+- **Telegram library-internal retry disabled** (`retry: false`): the silent 1s internal retry hid failures from logs and health, and its bounded 409 budget (~10×5s) layered a second policy under ours — the supervisor is now the single owner of retry behavior, so every failure surfaces
+
 ## [0.22.0] - 2026-11-28
 
 ### Added

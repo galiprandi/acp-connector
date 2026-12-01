@@ -422,11 +422,14 @@
 - drops a /prompt chatId missing from the platform allowlist
 - exits with error when ACP fails to start
 - exits with error when no config found
+- health overall status degrades when a platform is retrying polling
+- health overall status is error when polling is unlatched or auth-fatal
 - health reports agent alive with pid and ok status while the process runs
 - health reports degraded when the agent process is dead
 - health reports degraded when there is no agent process at all
 - injects an aggregated transports summary into every bot
 - keeps a /prompt chatId present in the platform allowlist
+- polling error outranks a dead agent in the overall status
 - preserves Discord Snowflake channel IDs for job allowedChatIds
 - refuses to start when http is enabled on a non-loopback host without an auth token
 - routes job delivery only to the owning platform bot, never broadcast
@@ -606,7 +609,9 @@
 - returns a generic error when prompt handling fails internally
 
 ## Module: HttpServer
+- GET /health returns 200 when degraded only by self-healing polling retries
 - GET /health returns 200 with health info
+- GET /health returns 503 when status is error even with a live agent
 - GET /health returns 503 when status is not ok
 - POST /prompt enqueues a prompt
 - POST /prompt with JSON body but no text field uses raw body as prompt
@@ -775,6 +780,19 @@
 ## Module: audit log
 - appends JSONL entries to audit.log next to state.json
 
+## Module: classifyPollError
+- classifies 401 and 404 as fatal
+- classifies 409 as conflict
+- classifies 429, 5xx and network errors as transient
+- classifies unknown errors as transient
+
+## Module: pollRetryDelayMs
+- applies jitter within ±20% of the base delay
+- conflict lane follows 10s, 30s, 1m, 2m, 5m then ceilings at 5m
+- fatal lane retries at most every 5 minutes regardless of attempt
+- jitter extremes hit the exact bounds
+- transient lane follows 5s, 15s, 30s, 1m then ceilings at 2m
+
 ## Module: proc process-group management
 - escalates to SIGKILL when the process ignores SIGTERM
 - kills the whole process group including grandchildren
@@ -857,6 +875,16 @@
 - keeps legacy resource_link path when transcription is disabled
 - notifies the user and enqueues nothing when transcription fails
 - transcribes a voice message into a text block for the agent
+
+## Module: TelegramTransport polling supervisor
+- exposes ISO lastSuccessfulPollAt after a successful poll
+- recovers: after the competing poller exits, polling latches on its own
+- reports degraded while retrying and error after 5 minutes without latching
+- resets the backoff counter completely after a successful poll
+- retries a 409 conflict with escalating backoff instead of giving up
+- stops retrying after stop()
+- treats 401 as fatal: error state immediately, retries no faster than every 5 minutes
+- uses the faster lane for transient network errors
 
 ## Module: withRetry
 - does not retry api errors
