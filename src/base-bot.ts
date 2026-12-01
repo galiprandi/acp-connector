@@ -12,6 +12,7 @@ import { identityPrefix, type SenderInfo } from './identity.js';
 import { systemTimezone } from './jobs.js';
 import { log } from './logger.js';
 import type { MediaHandler } from './media.js';
+import type { TransportHealth } from './transport/types.js';
 import type { WebhookEmitter } from './webhooks.js';
 
 const STREAM_BATCH_MS = 800;
@@ -141,10 +142,7 @@ export abstract class BaseBot implements PlatformBot {
   /** Most recent prompt-processing failure — surfaced by /status. */
   private lastError: { message: string; at: number } | null;
   /** Transport health for /status — subclasses with a transport override it. */
-  transportHealth?(): {
-    ok: boolean;
-    lastError?: { kind: string; message: string; at: number };
-  };
+  transportHealth?(): TransportHealth;
 
   protected abstract readonly maxLen: number;
 
@@ -341,7 +339,12 @@ export abstract class BaseBot implements PlatformBot {
     queueLen: number;
     lastTurnEndAt: string | null;
     cancelPending: boolean;
+    pollingState?: 'ok' | 'degraded' | 'error';
+    lastSuccessfulPollAt?: string | null;
+    consecutiveFailures?: number;
+    lastError?: string | null;
   } {
+    const polling = this.transportHealth?.().polling;
     return {
       platform: this.platformName,
       busy: this.busy,
@@ -350,6 +353,17 @@ export abstract class BaseBot implements PlatformBot {
       lastTurnEndAt:
         this.lastTurnEndAt === null ? null : new Date(this.lastTurnEndAt).toISOString(),
       cancelPending: this.cancelState !== null,
+      // Polling supervision flattens into the platform entry so fleet
+      // checks parse one object per platform — no secrets, just
+      // classifier strings like '409 Conflict'.
+      ...(polling
+        ? {
+            pollingState: polling.state,
+            lastSuccessfulPollAt: polling.lastSuccessfulPollAt,
+            consecutiveFailures: polling.consecutiveFailures,
+            lastError: polling.lastError,
+          }
+        : {}),
     };
   }
   protected abstract _handleBuiltinCommand(

@@ -91,9 +91,23 @@ export interface TransportEventHandlers {
   onCallback?(cb: InboundCallback): Promise<void> | void;
 }
 
+/**
+ * Long-poll supervision state (transports with a polling pump — Telegram).
+ * `state` drives the /health overall status: `ok` latched, `degraded`
+ * retrying within the self-healing window, `error` unlatched too long or
+ * fatal auth failure. No secrets: lastError is a short classifier string.
+ */
+export interface PollingHealth {
+  state: 'ok' | 'degraded' | 'error';
+  lastSuccessfulPollAt: string | null;
+  consecutiveFailures: number;
+  lastError: string | null;
+}
+
 export interface TransportHealth {
   ok: boolean;
   lastError?: { kind: TransportErrorKind; message: string; at: number };
+  polling?: PollingHealth;
 }
 
 /**

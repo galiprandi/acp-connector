@@ -54,6 +54,11 @@ export interface PlatformBot {
     queueLen: number;
     lastTurnEndAt: string | null;
     cancelPending: boolean;
+    /** Polling supervision state — present on platforms with a poll pump (Telegram). */
+    pollingState?: 'ok' | 'degraded' | 'error';
+    lastSuccessfulPollAt?: string | null;
+    consecutiveFailures?: number;
+    lastError?: string | null;
   };
   notifyAgentExit(code: number | null): Promise<void>;
   hasActivePrompt(): boolean;

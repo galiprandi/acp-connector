@@ -10,6 +10,7 @@ import {
 import { fromPath } from 'node-telegram-bot-api/node';
 import { log } from '../logger.js';
 import { ErrorDedup } from './dedup.js';
+import { classifyPollError, pollRetryDelayMs } from './poll-retry.js';
 import { tryC, withRetry } from './retry.js';
 import type {
   ChatId,
@@ -39,10 +40,12 @@ export interface TelegramLike {
     getFile(p: { file_id: string }): Promise<{ file_path?: string }>;
     sendPhoto(p: Record<string, unknown>): Promise<Message>;
     sendDocument(p: Record<string, unknown>): Promise<Message>;
+    /** Present on the real client; wrapped by the transport to observe poll success. */
+    getUpdates?(p: Record<string, unknown>, signal?: AbortSignal): Promise<unknown>;
   };
   on(kind: string | string[], handler: (ctx: Context) => unknown): unknown;
   catch(handler: (err: unknown, ctx: Context) => unknown): unknown;
-  startPolling(): Promise<void>;
+  startPolling(source?: unknown, options?: unknown): Promise<void>;
   stop(): void;
 }
 
@@ -140,15 +143,57 @@ export function normalizeCallback(q: CallbackQuery): InboundCallback {
   };
 }
 
+/** How long without a successful poll before /health reports `error`. */
+const POLL_ERROR_AFTER_MS = 5 * 60_000;
+
+export interface TelegramTransportOpts {
+  /** Clock override for tests. */
+  now?: () => number;
+  /** Sleep override for tests (production uses a cancellable timer). */
+  sleep?: (ms: number) => Promise<void>;
+  /** Jitter source override for tests. */
+  random?: () => number;
+}
+
 export class TelegramTransport implements PlatformTransport {
   readonly platform = 'telegram';
   private lastError: TransportHealth['lastError'];
   private started = false;
 
+  // Polling supervision state.
+  private pollStartedAt: number | null = null;
+  private lastSuccessfulPollAt: number | null = null;
+  private consecutiveFailures = 0;
+  private pollError: string | null = null;
+  private fatalLane = false;
+  private stopping = false;
+  private sleepTimer: ReturnType<typeof setTimeout> | null = null;
+  private sleepResolve: (() => void) | null = null;
+  private readonly now: () => number;
+  private readonly injectedSleep?: (ms: number) => Promise<void>;
+  private readonly random: () => number;
+
   constructor(
     private bot: TelegramLike,
-    private token: string
-  ) {}
+    private token: string,
+    opts: TelegramTransportOpts = {}
+  ) {
+    this.now = opts.now ?? (() => Date.now());
+    this.injectedSleep = opts.sleep;
+    this.random = opts.random ?? Math.random;
+    // Wrap getUpdates to observe individual poll successes — a healthy
+    // pump is otherwise invisible (a quiet bot yields no updates for
+    // hours, but every long-poll round-trip still completes).
+    const api = this.bot.api;
+    if (typeof api.getUpdates === 'function') {
+      const orig = api.getUpdates.bind(api);
+      api.getUpdates = async (p: Record<string, unknown>, signal?: AbortSignal) => {
+        const result = await orig(p, signal);
+        this._notePollSuccess();
+        return result;
+      };
+    }
+  }
 
   async start(handlers: TransportEventHandlers): Promise<void> {
     if (this.started) return;
@@ -167,14 +212,80 @@ export class TelegramTransport implements PlatformTransport {
     this.bot.catch((err) => {
       this._track(mapTelegramError(err));
     });
-    void this.bot.startPolling().catch((err) => {
-      this._track(mapTelegramError(err));
-      log.error('Telegram polling stopped:', (err as Error).message);
+    this.pollStartedAt = this.now();
+    this.stopping = false;
+    void this._supervisePolling();
+  }
+
+  /**
+   * Restart the getUpdates pump forever with classified backoff. A dead
+   * pump used to be terminal: the process stayed alive and /health green
+   * while the bot was permanently deaf (a 30s restart race once cost 7h
+   * of downtime). 409s are almost always transient races — the token
+   * frees itself within a minute — so the pump never gives up; it only
+   * backs off.
+   */
+  private async _supervisePolling(): Promise<void> {
+    for (;;) {
+      if (this.stopping) return;
+      try {
+        // retry:false — the library's internal 1s silent retry would hide
+        // failures from the logs and health probe, and its 409 budget
+        // (~10×5s) would layer a second policy under ours. The supervisor
+        // is the single owner of retry behavior: every failure surfaces.
+        await this.bot.startPolling(undefined, { retry: false });
+        return; // the pump ends cleanly only when stop() aborts it
+      } catch (err) {
+        if (this.stopping) return;
+        const lane = classifyPollError(err);
+        this.consecutiveFailures++;
+        if (lane === 'fatal') this.fatalLane = true;
+        this.pollError = String((err as Error)?.message ?? err)
+          .replace(/\s+/g, ' ')
+          .slice(0, 80);
+        this.lastError = {
+          kind: lane === 'fatal' ? 'fatal' : 'network',
+          message: this.pollError,
+          at: this.now(),
+        };
+        const delayMs = pollRetryDelayMs(lane, this.consecutiveFailures, this.random);
+        log.warn(
+          `telegram poll failed (${this.pollError}), retry ${this.consecutiveFailures} in ${Math.round(delayMs / 1000)}s`
+        );
+        await this._sleep(delayMs);
+      }
+    }
+  }
+
+  private _notePollSuccess(): void {
+    this.lastSuccessfulPollAt = this.now();
+    this.consecutiveFailures = 0;
+    this.fatalLane = false;
+    this.pollError = null;
+  }
+
+  private _sleep(ms: number): Promise<void> {
+    if (this.injectedSleep) return this.injectedSleep(ms);
+    return new Promise<void>((resolve) => {
+      this.sleepResolve = resolve;
+      this.sleepTimer = setTimeout(() => {
+        this.sleepTimer = null;
+        this.sleepResolve = null;
+        resolve();
+      }, ms);
     });
   }
 
   stop(): void {
+    this.stopping = true;
     this.bot.stop();
+    if (this.sleepTimer !== null) {
+      clearTimeout(this.sleepTimer);
+      this.sleepTimer = null;
+    }
+    const resolve = this.sleepResolve;
+    this.sleepResolve = null;
+    resolve?.();
   }
 
   private readonly dedup = new ErrorDedup();
@@ -186,9 +297,38 @@ export class TelegramTransport implements PlatformTransport {
   }
 
   health(): TransportHealth {
+    const now = this.now();
+    let polling: TransportHealth['polling'];
+    if (this.pollStartedAt !== null) {
+      let state: 'ok' | 'degraded' | 'error';
+      if (this.fatalLane) {
+        // 401/404 — the token itself is broken; only an operator recreating
+        // it helps, so there is no grace window.
+        state = 'error';
+      } else {
+        const anchor = this.lastSuccessfulPollAt ?? this.pollStartedAt;
+        if (now - anchor > POLL_ERROR_AFTER_MS) {
+          state = 'error';
+        } else if (this.consecutiveFailures > 0) {
+          state = 'degraded';
+        } else {
+          state = 'ok';
+        }
+      }
+      polling = {
+        state,
+        lastSuccessfulPollAt:
+          this.lastSuccessfulPollAt === null
+            ? null
+            : new Date(this.lastSuccessfulPollAt).toISOString(),
+        consecutiveFailures: this.consecutiveFailures,
+        lastError: this.pollError,
+      };
+    }
     return {
-      ok: this.lastError === undefined || Date.now() - this.lastError.at > 60_000,
+      ok: this.lastError === undefined || now - this.lastError.at > 60_000,
       lastError: this.lastError,
+      ...(polling ? { polling } : {}),
     };
   }
 

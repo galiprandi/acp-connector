@@ -474,6 +474,65 @@ describe('bridge', () => {
     expect(health.status).toBe('degraded');
   });
 
+  it('health overall status degrades when a platform is retrying polling', async () => {
+    mockConfig = { ...validConfig };
+    await run();
+    const bot = lastBotInstance as unknown as {
+      getHealthInfo(): Record<string, unknown>;
+    };
+    const orig = bot.getHealthInfo.bind(bot);
+    bot.getHealthInfo = () => ({
+      ...orig(),
+      pollingState: 'degraded',
+      lastSuccessfulPollAt: null,
+      consecutiveFailures: 2,
+      lastError: '409 Conflict',
+    });
+    const health = lastHttpServerArgs?.getHealth?.() as Record<string, unknown>;
+    expect(health.agent).toBe(true);
+    expect(health.status).toBe('degraded');
+    const platforms = health.platforms as Array<Record<string, unknown>>;
+    const tg = platforms.find((p) => p.platform === 'telegram') as Record<string, unknown>;
+    expect(tg.pollingState).toBe('degraded');
+    expect(tg.lastSuccessfulPollAt).toBeNull();
+    expect(tg.consecutiveFailures).toBe(2);
+    expect(tg.lastError).toBe('409 Conflict');
+  });
+
+  it('health overall status is error when polling is unlatched or auth-fatal', async () => {
+    mockConfig = { ...validConfig };
+    await run();
+    const bot = lastBotInstance as unknown as {
+      getHealthInfo(): Record<string, unknown>;
+    };
+    const orig = bot.getHealthInfo.bind(bot);
+    bot.getHealthInfo = () => ({
+      ...orig(),
+      pollingState: 'error',
+      lastSuccessfulPollAt: null,
+      consecutiveFailures: 8,
+      lastError: '401 Unauthorized',
+    });
+    const health = lastHttpServerArgs?.getHealth?.() as Record<string, unknown>;
+    expect(health.status).toBe('error');
+  });
+
+  it('polling error outranks a dead agent in the overall status', async () => {
+    mockConfig = { ...validConfig };
+    await run();
+    const acp = lastAcpInstance as unknown as {
+      proc: { exitCode: number | null } | null;
+    };
+    if (acp.proc) acp.proc.exitCode = 134;
+    const bot = lastBotInstance as unknown as {
+      getHealthInfo(): Record<string, unknown>;
+    };
+    const orig = bot.getHealthInfo.bind(bot);
+    bot.getHealthInfo = () => ({ ...orig(), pollingState: 'error' });
+    const health = lastHttpServerArgs?.getHealth?.() as Record<string, unknown>;
+    expect(health.status).toBe('error');
+  });
+
   // --- HTTP hardening (plan 003) ---
 
   it('refuses to start when http is enabled on a non-loopback host without an auth token', async () => {

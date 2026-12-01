@@ -475,8 +475,18 @@ export async function run(): Promise<void> {
       // dead bridges as healthy (Docker kept the pod up, bots went mute).
       const alive = acp.agentAlive();
       const platforms = bots.map((b) => b.getHealthInfo?.()).filter(Boolean);
+      // Overall status = worst of agent liveness and per-platform polling
+      // supervision: a deaf poller is not 'ok' even while the agent runs.
+      // Agent death stays 'degraded' (legacy contract); polling can reach
+      // 'error' when unlatched > 5min or the token itself is broken.
+      const rank: Record<string, number> = { ok: 0, degraded: 1, error: 2 };
+      let status: string = alive ? 'ok' : 'degraded';
+      for (const p of platforms) {
+        const ps = (p as { pollingState?: string } | undefined)?.pollingState;
+        if (ps && rank[ps] > rank[status]) status = ps;
+      }
       return {
-        status: alive ? 'ok' : 'degraded',
+        status,
         agent: alive,
         agentPid: alive ? (acp.proc?.pid ?? null) : null,
         session: acp.sessionId,

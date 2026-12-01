@@ -156,11 +156,15 @@ export class HttpServer {
         const parsedUrl = new URL(req.url ?? '/', `http://${this.host}:${this.port}`);
 
         if (req.method === 'GET' && parsedUrl.pathname === '/health') {
-          const health = this.getHealth();
-          // Non-ok health must fail the probe — Docker/watchdogs key on
-          // the status code, not the body. A dead agent behind a 200 was
-          // the false-positive that kept broken pods 'healthy'.
-          res.writeHead(health.status === 'ok' ? 200 : 503);
+          const health = this.getHealth() as { status?: string; agent?: boolean };
+          // 503 = intervention plausibly needed: persistent failure
+          // ('error') or a dead agent. Self-healing degradation (polling
+          // retry backoff) stays 200 — restarting the pod mid-backoff is
+          // what causes 409 polling races in the first place, and the
+          // supervisor recovers on its own. Watchdogs parsing the JSON
+          // body still see the degraded status either way.
+          const unhealthy = health.status === 'error' || health.agent === false;
+          res.writeHead(unhealthy ? 503 : 200);
           res.end(JSON.stringify(health));
           return;
         }

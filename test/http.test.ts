@@ -75,6 +75,26 @@ describe('HttpServer', () => {
     server.stop();
   });
 
+  it('GET /health returns 503 when status is error even with a live agent', async () => {
+    const { server, getHealth } = createServer();
+    getHealth.mockReturnValue({ status: 'error', agent: true });
+    await server.start();
+    const res = await fetchServer(server, 'GET', '/health');
+    expect(res.status).toBe(503);
+    server.stop();
+  });
+
+  it('GET /health returns 200 when degraded only by self-healing polling retries', async () => {
+    // A transient 409 backoff must not trigger watchdog restarts — the
+    // restart itself causes more 409s. The JSON body still says degraded.
+    const { server, getHealth } = createServer();
+    getHealth.mockReturnValue({ status: 'degraded', agent: true });
+    await server.start();
+    const res = await fetchServer(server, 'GET', '/health');
+    expect(res.status).toBe(200);
+    server.stop();
+  });
+
   it('POST /prompt enqueues a prompt', async () => {
     const { server, enqueue } = createServer();
     await server.start();
