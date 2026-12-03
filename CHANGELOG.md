@@ -5,6 +5,15 @@ All notable changes to acp-connector will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.24.0] - 2026-12-03
+
+### Added
+- **Immediate working-draft**: the streaming draft is created at turn start with a `⏳` placeholder instead of waiting for the first model chunk. Telegram clears the typing indicator the moment the bot sends anything, so turns that open with minutes of silent tool execution (browser jobs, transcriptions — especially with `showThoughts`/`showTools`/`showPlan` off) previously showed no sign of life. Feedback is now visible from second zero; content flushes edit the placeholder, and if a turn ends with no content at all the bare placeholder is deleted instead of rotting in the chat as a false "still working"
+- **`deleteMessage` in the transport contract** (optional), implemented for Telegram and Discord
+
+### Fixed
+- **Typing indicator resilience**: `typing` was the only platform call without retry — a single 429 or network blip silently killed a refresh. It now uses `withRetry` like every other transport call, and failures are tracked at warn level through the transport error dedup instead of invisible debug logs, so future incidents leave evidence in production logs
+
 ## [0.23.0] - 2026-12-01
 
 ### Added
