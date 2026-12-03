@@ -950,6 +950,11 @@
 - skips malformed endpoint entries
 - warns on non-2xx responses
 
+## Module: working draft (⏳ placeholder)
+- creates the draft immediately at turn start, before any content
+- deletes the bare placeholder when the turn ends with no content
+- does not create a placeholder when streaming is disabled
+
 ## Module: e2e: acp-tools MCP via fake agent
 - injects acp-tools and serves list_aliases through tools/call
 - send_file enforces the path allowlist then fails cleanly with no chat

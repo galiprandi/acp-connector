@@ -796,7 +796,7 @@ describe('BridgeBot', () => {
     expect(acp.listSessions).toHaveBeenCalled();
     expect(mockT.send).toHaveBeenCalledWith(
       123,
-      '*Sessions:*\n  1. Session 1\n  2. s2\n\nSwitch with /sessions <n> or /sessions <id>.',
+      '*Sessions:*\n  1. Session 1\n  2. s2\n\n/sessions new — fresh · /sessions `<n|id>` — switch · /sessions rm `<id>` — delete',
       { parseMode: 'Markdown' }
     );
   });

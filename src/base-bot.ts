@@ -453,7 +453,7 @@ export abstract class BaseBot implements PlatformBot {
       });
       await this.sendMessage(
         channelId,
-        `*Sessions:*\n${lines.join('\n')}\n\nSwitch with /sessions <n> or /sessions <id>.`
+        `*Sessions:*\n${lines.join('\n')}\n\n/sessions new — fresh · /sessions \`<n|id>\` — switch · /sessions rm \`<id>\` — delete`
       );
     } catch (err) {
       await this.sendMessage(channelId, `Cannot list sessions: ${(err as Error).message}`);
