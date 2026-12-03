@@ -182,6 +182,10 @@ export interface BridgeConfig {
   nativeDrafts?: boolean;
   /** Show Telegram's native Stop button on streaming drafts (default true). */
   nativeStopButton?: boolean;
+  /** Enable Telegram's topic sidebar in private chats with the bot
+   * (Bot API 10.5, default false). Users can then organize the private
+   * chat into forum-style topics. */
+  privateTopics?: boolean;
   streaming?: boolean;
   echoInjectedPrompts?: boolean;
   /**

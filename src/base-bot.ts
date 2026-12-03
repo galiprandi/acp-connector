@@ -142,6 +142,9 @@ export abstract class BaseBot implements PlatformBot {
   protected draftActive: boolean;
   protected draftSeq: number;
   protected draftHeartbeatTimer: NodeJS.Timeout | null;
+  /** Chat currently inside a builtin-command dispatch — platforms use it to
+   * render operator output ephemeral in groups. Null outside commands. */
+  protected _commandChatId: string | number | null = null;
   protected startedAt: number;
   protected previewLength: number;
   protected platformName: string;
@@ -1135,7 +1138,16 @@ export abstract class BaseBot implements PlatformBot {
       source === 'a2a' ||
       (source === 'http' && !this.httpCommandsAllowed) ||
       source === 'agent-job';
-    if (!isRemoteContent && (await this._handleBuiltinCommand(text, chatId))) return;
+    if (!isRemoteContent) {
+      // Command outputs may render ephemeral in groups — the dispatch window
+      // marks which chat is mid-command so platforms can target the invoker.
+      this._commandChatId = chatId;
+      try {
+        if (await this._handleBuiltinCommand(text, chatId)) return;
+      } finally {
+        this._commandChatId = null;
+      }
+    }
     if (!isRemoteContent && text.startsWith('/') && this.onCommand) {
       const handled = await this.onCommand(text, chatId);
       if (handled) return;
@@ -1513,6 +1525,69 @@ export abstract class BaseBot implements PlatformBot {
   }
 
   /**
+   * Rich-block draft composition: the thinking section uses Telegram's
+   * native collapsible thinking block, tools and plan collapse into
+   * details blocks, and the response body rides the markdown field —
+   * parsed by the rich engine, so agent formatting survives streaming.
+   * Returns null when there is nothing to show yet (the empty draft is
+   * already rendering the native Thinking… placeholder).
+   */
+  protected _composeRichDraft(): { blocks: unknown[]; markdown?: string } | null {
+    const blocks: unknown[] = [];
+    if (this.showThoughts && this.thoughtBuffer.trim()) {
+      const tail = this.thoughtBuffer.slice(-600).trim();
+      blocks.push({ type: 'thinking', text: tail });
+    }
+    if (this.showTools && this.toolCalls.size > 0) {
+      const lines = [...this.toolCalls.values()].slice(-8).map((t) => {
+        const statusIcon =
+          t.status === 'completed'
+            ? '✓'
+            : t.status === 'failed'
+              ? '✗'
+              : t.status === 'in_progress'
+                ? '▸'
+                : '◦';
+        const kindIcon = TOOL_KIND_ICONS[t.kind || ''] || '🔧';
+        const label = (t.title || 'tool').replace(/\n/g, ' ').slice(0, 60);
+        return `${statusIcon} ${kindIcon} ${label}`;
+      });
+      const running = [...this.toolCalls.values()].filter((t) => t.status === 'in_progress').length;
+      const summary =
+        running > 0 ? `⚙️ ${running} tool${running > 1 ? 's' : ''} running…` : `⚙️ Tools`;
+      blocks.push({
+        type: 'details',
+        summary,
+        blocks: [{ type: 'pre', text: lines.join('\n') }],
+      });
+    }
+    if (this.showPlan && this.planText) {
+      blocks.push({
+        type: 'details',
+        summary: '📋 Plan',
+        blocks: [{ type: 'paragraph', text: this.planText.replace(/^📋 Plan\n/, '') }],
+      });
+    }
+    const markdown = this.streamBuffer || undefined;
+    if (blocks.length === 0 && !markdown) return null;
+    return markdown ? { blocks, markdown } : { blocks };
+  }
+
+  /** Whether the platform carries rich-block drafts. */
+  protected _supportsRichDrafts(): boolean {
+    return false;
+  }
+
+  /** Send/update the rich draft — platforms without support never get here. */
+  protected async _sendRichDraftToPlatform(
+    _draftId: number,
+    _rich: { blocks: unknown[]; markdown?: string },
+    _opts?: { canStop?: boolean }
+  ): Promise<void> {
+    throw new Error('rich drafts unsupported');
+  }
+
+  /**
    * Compose the live turn display: ephemeral process sections (thinking,
    * tools, plan) followed by the response content accumulated so far.
    * Thinking collapses once real content flows — it already served its
@@ -1582,12 +1657,20 @@ export abstract class BaseBot implements PlatformBot {
     // Native-draft path: the ephemeral draft carries everything — process
     // sections included — and the persisted message only exists at turn end.
     if (this.draftActive) {
-      const text = this._composeDisplay().slice(0, this.maxLen);
-      if (!text) return; // empty draft already shows the native Thinking…
       try {
-        await this._sendDraftToPlatform(this.draftSeq, text, {
-          canStop: this.nativeStopButton,
-        });
+        if (this._supportsRichDrafts()) {
+          const rich = this._composeRichDraft();
+          if (!rich) return; // empty draft already shows the native Thinking…
+          await this._sendRichDraftToPlatform(this.draftSeq, rich, {
+            canStop: this.nativeStopButton,
+          });
+        } else {
+          const text = this._composeDisplay().slice(0, this.maxLen);
+          if (!text) return; // empty draft already shows the native Thinking…
+          await this._sendDraftToPlatform(this.draftSeq, text, {
+            canStop: this.nativeStopButton,
+          });
+        }
       } catch {
         // Draft broke mid-turn (unsupported chat, API error) — degrade to
         // classic send/edit streaming for the rest of the turn.
@@ -1628,7 +1711,7 @@ export abstract class BaseBot implements PlatformBot {
     if (this.draftActive) {
       if (content && this._currentChannel()) {
         try {
-          await this._sendNewMessage(content);
+          await this._sendFinalMessage(content);
         } catch {
           // final send failure is non-fatal; the draft already showed it
         }
@@ -1663,10 +1746,17 @@ export abstract class BaseBot implements PlatformBot {
     this._stopDraftHeartbeat();
     this.draftHeartbeatTimer = setInterval(() => {
       if (!this.draftActive || this.cancelState) return;
-      const text = this._composeDisplay().slice(0, this.maxLen);
-      this._sendDraftToPlatform(this.draftSeq, text, { canStop: this.nativeStopButton }).catch(
-        () => {}
-      );
+      if (this._supportsRichDrafts()) {
+        const rich = this._composeRichDraft() ?? { blocks: [] };
+        this._sendRichDraftToPlatform(this.draftSeq, rich, {
+          canStop: this.nativeStopButton,
+        }).catch(() => {});
+      } else {
+        const text = this._composeDisplay().slice(0, this.maxLen);
+        this._sendDraftToPlatform(this.draftSeq, text, { canStop: this.nativeStopButton }).catch(
+          () => {}
+        );
+      }
     }, 20000);
     this.draftHeartbeatTimer.unref?.();
   }
@@ -1689,6 +1779,15 @@ export abstract class BaseBot implements PlatformBot {
     if (now - this.lastTypingRearmAt < 2000) return;
     this.lastTypingRearmAt = now;
     this._sendTypingIndicator();
+  }
+
+  /**
+   * The persisted end-of-turn message. Platforms with rich-message support
+   * override this to render through the rich engine (headings, tables,
+   * proper markdown); the default is the classic streamed-message send.
+   */
+  protected async _sendFinalMessage(text: string): Promise<void> {
+    await this._sendNewMessage(text);
   }
 
   protected async _flushOverflow(): Promise<void> {

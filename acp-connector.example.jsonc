@@ -72,6 +72,10 @@
   // /stop keeps working either way.
   "nativeStopButton": true,
 
+  // Enable Telegram's topic sidebar in private chats with the bot (default: false).
+  // Lets you organize a personal bot into forum-style topics.
+  "privateTopics": false,
+
   // Echo prompts injected via jobs, HTTP, or A2A into the chat (default: true)
   // Shows the prompt text with a source label (⏰ [job], 🌐 [http], 🔁 [a2a])
   // so you can see what triggered the agent's response

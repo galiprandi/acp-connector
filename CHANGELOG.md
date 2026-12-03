@@ -5,6 +5,15 @@ All notable changes to acp-connector will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.28.0] - 2026-12-03
+
+### Added
+- **Rich-block streaming drafts** (`sendRichMessageDraft`, Bot API 10.2+): the ephemeral draft now composes in structured blocks instead of flat text — model reasoning rides Telegram's **native collapsible thinking block**, tool activity and plan collapse into `details` sections the user can expand, and the streaming response body is markdown parsed by the rich engine (proper formatting instead of raw asterisks). Platforms/chats without rich support keep the plain-text draft automatically
+- **Rich final messages**: the persisted end-of-turn response renders through `sendRichMessage` — the modern markdown engine (headings, tables, code blocks) rather than the legacy Telegram dialect. Parse/engine errors degrade to the classic send, so delivery never depends on the new path
+- **Ephemeral command output in groups** (Bot API 10.2+): operator commands (`/status`, `/sessions`, `/config`, `/queue`, `/jobs`, `/time`, `/help`) answer visible-only-to-the-invoker inside groups — no more status spam for everyone else. Private chats are unaffected (everything is already private there)
+- **Private-chat topics** (`privateTopics` config flag, default false): enables Telegram's topic sidebar in private chats with the bot (Bot API 10.5 `setMySettings`), so users can organize a personal bot into forum-style topics
+- **Ephemeral primitives in the transport contract** (`SendOpts.ephemeral` with receiver/callback variants) — the plumbing for future ephemeral interactions is in place platform-wide
+
 ## [0.27.0] - 2026-12-03
 
 ### Added

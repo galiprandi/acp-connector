@@ -2562,6 +2562,58 @@ describe('BridgeBot native drafts', () => {
     );
   });
 
+  it('composes rich drafts with native thinking and collapsible tool details', async () => {
+    const acp = createMockAcp();
+    mockT.sendDraft = vi.fn(async (): Promise<Result<void>> => [null, undefined]);
+    mockT.sendRichDraft = vi.fn(async (): Promise<Result<void>> => [null, undefined]);
+    const bot = new BridgeBot({
+      acp: acp as unknown as AcpClient,
+      transport: mockT,
+      allowedChatIds: [123],
+      agentCmd: 'acp-agent serve',
+      showThoughts: true,
+      showTools: true,
+    });
+    await bot.start();
+    acp._pushUpdate({
+      kind: 'update',
+      update: { sessionUpdate: 'agent_thought', content: { type: 'text', text: 'deep reasoning' } },
+    });
+    acp._pushUpdate({
+      kind: 'update',
+      update: {
+        sessionUpdate: 'tool_call',
+        toolCallId: 'tc1',
+        title: 'Search the web',
+        status: 'in_progress',
+        kind: 'search',
+      },
+    });
+    acp._pushUpdate({
+      kind: 'update',
+      update: {
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text: 'the answer' },
+      },
+    });
+    await onMessage({ chat: { id: 123 }, text: 'hi' });
+    await vi.advanceTimersByTimeAsync(1000);
+    const richCalls = mockT.sendRichDraft.mock.calls;
+    expect(richCalls.length).toBeGreaterThan(0);
+    const rich = richCalls[richCalls.length - 1][2];
+    // Native thinking block carries the reasoning.
+    const thinking = rich.blocks.find((b) => b.type === 'thinking');
+    expect(thinking?.text).toContain('deep reasoning');
+    // Tools collapse into a details block with kind icons in preformatted lines.
+    const details = rich.blocks.find((b) => b.type === 'details');
+    expect(details).toBeDefined();
+    expect(details.blocks[0].text).toContain('🔍');
+    expect(details.blocks[0].text).toContain('Search the web');
+    // The response body rides the markdown field.
+    expect(rich.markdown).toContain('the answer');
+    delete mockT.sendRichDraft;
+  });
+
   it('does not use drafts when nativeDrafts is false', async () => {
     const { bot, acp } = createDraftBot({ nativeDrafts: false });
     await bot.start();

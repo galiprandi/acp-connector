@@ -45,6 +45,9 @@ export interface TelegramLike {
     deleteMessage(p: Record<string, unknown>): Promise<unknown>;
     deleteWebhook(p: Record<string, unknown>): Promise<unknown>;
     sendMessageDraft(p: Record<string, unknown>): Promise<unknown>;
+    sendRichMessageDraft(p: Record<string, unknown>): Promise<unknown>;
+    sendRichMessage(p: Record<string, unknown>): Promise<Message>;
+    setMySettings(p: Record<string, unknown>): Promise<unknown>;
   };
   on(kind: string | string[], handler: (ctx: Context) => unknown): unknown;
   catch(handler: (err: unknown, ctx: Context) => unknown): unknown;
@@ -314,6 +317,26 @@ export class TelegramTransport implements PlatformTransport {
     if (line !== null) log.warn(`telegram ${e.kind}: ${line}`);
   }
 
+  /** Telegram setMySettings — currently the private-chat topic sidebar. */
+  async updateSettings(settings: { hasTopicSidebar?: boolean }): Promise<Result<void>> {
+    const [e] = await withRetry(() =>
+      tryC(
+        () =>
+          this.bot.api.setMySettings({
+            ...(settings.hasTopicSidebar !== undefined
+              ? { has_topic_sidebar: settings.hasTopicSidebar }
+              : {}),
+          }),
+        mapTelegramError
+      )
+    );
+    if (e) {
+      this._track(e);
+      return [e, null];
+    }
+    return [null, undefined];
+  }
+
   health(): TransportHealth {
     const now = this.now();
     let polling: TransportHealth['polling'];
@@ -379,16 +402,37 @@ export class TelegramTransport implements PlatformTransport {
   }
 
   async send(chatId: ChatId, text: string, opts?: SendOpts): Promise<Result<SendResult>> {
+    const ephemeral = opts?.ephemeral
+      ? {
+          ephemeral_message_parameters: {
+            ...(opts.ephemeral.receiverUserId
+              ? { receiver_user_id: Number(opts.ephemeral.receiverUserId) }
+              : {}),
+            ...(opts.ephemeral.callbackQueryId
+              ? { callback_query_id: opts.ephemeral.callbackQueryId }
+              : {}),
+          },
+        }
+      : {};
     const r = await withRetry(() =>
       tryC(
         () =>
-          this.bot.api.sendMessage({
-            chat_id: chatId,
-            text,
-            ...this._parse(opts),
-            ...this._reply(opts),
-            ...this._markup(opts),
-          }),
+          opts?.rich
+            ? this.bot.api.sendRichMessage({
+                chat_id: chatId,
+                rich_message: { markdown: text },
+                ...this._reply(opts),
+                ...this._markup(opts),
+                ...ephemeral,
+              })
+            : this.bot.api.sendMessage({
+                chat_id: chatId,
+                text,
+                ...this._parse(opts),
+                ...this._reply(opts),
+                ...this._markup(opts),
+                ...ephemeral,
+              }),
         mapTelegramError
       )
     );
@@ -499,6 +543,33 @@ export class TelegramTransport implements PlatformTransport {
             chat_id: Number(chatId),
             draft_id: draftId,
             text,
+            ...(opts?.canStop ? { can_stop: true } : {}),
+          }),
+        mapTelegramError
+      )
+    );
+    if (e) {
+      this._track(e);
+      return [e, null];
+    }
+    return [null, undefined];
+  }
+
+  /** Rich-block streaming draft — structured thinking/details sections with
+   * a markdown body, animated in place like the plain draft. */
+  async sendRichDraft(
+    chatId: ChatId,
+    draftId: number,
+    richMessage: { blocks?: unknown[]; markdown?: string },
+    opts?: { canStop?: boolean }
+  ): Promise<Result<void>> {
+    const [e] = await withRetry(() =>
+      tryC(
+        () =>
+          this.bot.api.sendRichMessageDraft({
+            chat_id: Number(chatId),
+            draft_id: draftId,
+            rich_message: richMessage,
             ...(opts?.canStop ? { can_stop: true } : {}),
           }),
         mapTelegramError

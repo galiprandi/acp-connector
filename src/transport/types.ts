@@ -44,6 +44,16 @@ export interface SendOpts {
   >;
   /** Caption for file sends (platform-capped by the transport). */
   caption?: string;
+  /**
+   * Ephemeral delivery (Telegram Bot API 10.2+): visible only to
+   * `receiverUserId` inside groups, or as a callback-query reply when
+   * `callbackQueryId` is set. Ignored by platforms without ephemerals.
+   */
+  ephemeral?: { receiverUserId?: ChatId; callbackQueryId?: string };
+  /** Send as a structured rich message (Bot API 10.2+) instead of a plain
+   * text message — the transport renders `markdown` through the rich
+   * message engine, which supports headings/tables/collapsibles. */
+  rich?: boolean;
 }
 
 export interface SendResult {
@@ -140,6 +150,21 @@ export interface PlatformTransport {
     text: string,
     opts?: { canStop?: boolean }
   ): Promise<Result<void>>;
+  /**
+   * Rich-block variant of the native streaming draft (Bot API 10.2+):
+   * structured sections — native thinking blocks, collapsible details —
+   * with the response body as markdown. Preferred over sendDraft when
+   * present; callers fall back to the plain text draft.
+   */
+  sendRichDraft?(
+    chatId: ChatId,
+    draftId: number,
+    richMessage: { blocks?: unknown[]; markdown?: string },
+    opts?: { canStop?: boolean }
+  ): Promise<Result<void>>;
+  /** Bot-wide settings (Telegram setMySettings): topic sidebar in private
+   * chats, privacy mode, etc. Best-effort — platforms may omit it. */
+  updateSettings?(settings: { hasTopicSidebar?: boolean }): Promise<Result<void>>;
   fileUrl?(fileId: string): Promise<Result<string>>;
   sendFile?(
     chatId: ChatId,

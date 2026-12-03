@@ -307,6 +307,7 @@ export async function run(): Promise<void> {
       showPlan: config.showPlan,
       nativeDrafts: config.nativeDrafts,
       nativeStopButton: config.nativeStopButton,
+      privateTopics: config.privateTopics,
       streaming: config.streaming,
       echoInjectedPrompts: config.echoInjectedPrompts,
       permissionTimeoutMs:

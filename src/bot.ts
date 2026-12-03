@@ -79,6 +79,8 @@ interface BridgeBotOpts {
   showThoughts?: boolean;
   nativeDrafts?: boolean;
   nativeStopButton?: boolean;
+  /** Enable Telegram's topic sidebar in private chats (Bot API 10.5). */
+  privateTopics?: boolean;
   showTools?: boolean;
   showPlan?: boolean;
   streaming?: boolean;
@@ -105,6 +107,11 @@ export class BridgeBot extends BaseBot {
   private allowedChatIds: Set<number>;
   private allowedUserIds: Set<number>;
   private transport: PlatformTransport;
+  private privateTopics = false;
+  /** Last known sender per chat — target for ephemeral command output. */
+  private lastUserByChat = new Map<number, number>();
+  /** Chat type per chat ('private' | 'group' | 'supergroup' | …). */
+  private chatTypeByChat = new Map<number, string>();
 
   protected readonly maxLen = TG_MAX_LEN;
 
@@ -117,6 +124,7 @@ export class BridgeBot extends BaseBot {
     showThoughts = false,
     nativeDrafts = true,
     nativeStopButton = true,
+    privateTopics = false,
     showTools = true,
     showPlan = true,
     streaming = true,
@@ -159,6 +167,7 @@ export class BridgeBot extends BaseBot {
     this.allowedChatIds = new Set(allowedChatIds);
     this.allowedUserIds = new Set(allowedUserIds);
     this.transport = transport;
+    this.privateTopics = privateTopics;
   }
 
   transportHealth() {
@@ -202,6 +211,10 @@ export class BridgeBot extends BaseBot {
       { command: 'help', description: 'Show all commands' },
     ])) ?? [null, undefined];
     if (e) log.warn(`setMyCommands failed: ${e.message}`);
+    if (this.privateTopics && this.transport.updateSettings) {
+      const [se] = await this.transport.updateSettings({ hasTopicSidebar: true });
+      if (se) log.warn(`setMySettings failed: ${se.message}`);
+    }
   }
 
   stop(): void {
@@ -299,6 +312,9 @@ export class BridgeBot extends BaseBot {
   private async _onMessage(msg: InboundMessage): Promise<void> {
     const chatId = msg.chatId;
     const text = msg.text || '';
+
+    if (msg.sender?.id != null) this.lastUserByChat.set(Number(chatId), Number(msg.sender.id));
+    if (msg.chatType) this.chatTypeByChat.set(Number(chatId), msg.chatType);
 
     if (!this._isAllowed(chatId)) {
       log.info(`🚫 [${chatId}] ${this._sanitize(text)}`);
@@ -631,6 +647,34 @@ export class BridgeBot extends BaseBot {
     return typeof this.transport.sendDraft === 'function';
   }
 
+  protected _supportsRichDrafts(): boolean {
+    return typeof this.transport.sendRichDraft === 'function';
+  }
+
+  protected async _sendRichDraftToPlatform(
+    draftId: number,
+    rich: { blocks?: unknown[]; markdown?: string },
+    opts?: { canStop?: boolean }
+  ): Promise<void> {
+    const chatId = this._currentChannel() as number;
+    if (!chatId || !this.transport.sendRichDraft) throw new Error('rich drafts unsupported');
+    const [e] = await this.transport.sendRichDraft(chatId, draftId, rich, opts);
+    if (e) throw new Error(`${e.kind}: ${e.message}`);
+  }
+
+  /**
+   * The persisted final response rides the rich-message engine — proper
+   * markdown (headings, tables, code) instead of the legacy dialect.
+   * Parse/engine errors degrade to the classic send, so nothing is lost.
+   */
+  protected async _sendFinalMessage(text: string): Promise<void> {
+    const chatId = this._currentChannel() as number;
+    if (!chatId) return;
+    const [e, r] = await this.transport.send(chatId, text, { rich: true });
+    if (!e) return void r;
+    await this._sendNewMessage(text);
+  }
+
   protected async _sendDraftToPlatform(
     draftId: number,
     text: string,
@@ -685,7 +729,16 @@ export class BridgeBot extends BaseBot {
     text: string,
     replyToId?: number | string
   ): Promise<{ messageId?: number | string }> {
-    const opts = replyToId !== undefined ? { replyToId } : {};
+    // Operator command output in groups goes ephemeral to the invoker —
+    // status/config/session listings are their business, not the group's.
+    const type = this.chatTypeByChat.get(Number(chatId));
+    const invoker = this.lastUserByChat.get(Number(chatId));
+    const ephemeralUser =
+      this._commandChatId === chatId && type && type !== 'private' && invoker ? invoker : undefined;
+    const opts = {
+      ...(replyToId !== undefined ? { replyToId } : {}),
+      ...(ephemeralUser ? { ephemeral: { receiverUserId: ephemeralUser } } : {}),
+    };
     const [e, r] = await this.transport.send(chatId, text, {
       parseMode: 'Markdown',
       ...opts,

@@ -396,6 +396,14 @@
 - runs commands for operator job content
 - treats http prompts as agent input by default: no commands run, prompt reaches the agent
 
+## Module: BridgeBot native drafts
+- does not use drafts when nativeDrafts is false
+- falls back to classic streaming when the draft errors
+- omits canStop when nativeStopButton is false
+- persists only the clean response at turn end
+- sends an empty draft at turn start (native Thinking…)
+- streams composed sections into the draft, not a real message
+
 ## Module: jobs api — create
 - creates cron jobs from "every" and "expr"
 - creates manual jobs that require a name
@@ -949,11 +957,6 @@
 - signs the body with x-acp-signature when secret is set
 - skips malformed endpoint entries
 - warns on non-2xx responses
-
-## Module: working draft (immediate Working. placeholder)
-- creates the draft immediately at turn start, before any content
-- deletes the bare placeholder when the turn ends with no content
-- does not create a placeholder when streaming is disabled
 
 ## Module: e2e: acp-tools MCP via fake agent
 - injects acp-tools and serves list_aliases through tools/call
