@@ -5,6 +5,12 @@ All notable changes to acp-connector will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.25.0] - 2026-12-03
+
+### Changed
+- **The streaming draft is now the working indicator**: every active draft ends with a rotating `Working.`/`Working..`/`Working...` line, and a heartbeat rotates it in place when no new content arrives for ~4s — visible proof of life during long silent tool stretches, immune to Telegram's typing semantics. Turn end strips the line with a final clean edit
+- **Typing indicator only in non-streaming mode**: Telegram clears typing on every bot message/edit, so during streaming (draft edits every ~800ms) the indicator flickered by design — it no longer fights the draft. Non-streaming turns keep it (stable there, nothing competes)
+
 ## [0.24.1] - 2026-12-03
 
 ### Fixed
