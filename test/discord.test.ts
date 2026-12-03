@@ -269,7 +269,7 @@ describe('DiscordBot', () => {
     await vi.advanceTimersByTimeAsync(800);
     await vi.runAllTimersAsync();
 
-    expect(mockChannel.send).toHaveBeenCalledWith(expect.objectContaining({ content: '⏳' }));
+    expect(mockChannel.send).toHaveBeenCalledWith(expect.objectContaining({ content: 'Working.' }));
     expect(mockMsgEdit).toHaveBeenCalledWith(expect.stringContaining('Hello world'));
   });
 

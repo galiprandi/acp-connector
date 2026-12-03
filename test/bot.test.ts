@@ -372,7 +372,7 @@ describe('BridgeBot', () => {
     // No content sent because thought was ignored — the working-draft
     // placeholder is created but deleted bare at end of turn.
     const sends = mockT.send.mock.calls.filter(
-      (c) => c[0] === 123 && c[1] !== '[end_turn]' && c[1] !== '⏳'
+      (c) => c[0] === 123 && c[1] !== '[end_turn]' && c[1] !== 'Working.'
     );
     expect(sends.length).toBe(0);
     expect(mockT.deleteMessage).toHaveBeenCalledWith(123, 1);
@@ -1187,7 +1187,7 @@ describe('BridgeBot', () => {
   // --- Typing indicator ---
 
   it('sends typing action while processing a prompt', async () => {
-    const { bot } = createBot();
+    const { bot } = createBot({ streaming: false });
     await bot.start();
     const handler = onMessage;
     await handler({ chat: { id: 123 }, text: 'work' });
@@ -1195,7 +1195,7 @@ describe('BridgeBot', () => {
   });
 
   it('keeps typing while busy (interval resend)', async () => {
-    const { bot, acp } = createBot();
+    const { bot, acp } = createBot({ streaming: false });
     await bot.start();
     acp.nextUpdate.mockReturnValue(new Promise(() => {})); // never stops
     const handler = onMessage;
@@ -1694,7 +1694,7 @@ describe('health snapshot', () => {
   });
 
   it('stops re-sending typing indicators while a cancel is pending', async () => {
-    const { bot, acp } = createBot();
+    const { bot, acp } = createBot({ streaming: false });
     await bot.start();
     acp.nextUpdate.mockImplementation(async () => new Promise(() => {}));
     await bot.enqueuePrompt('long work', 123);

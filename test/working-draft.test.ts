@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { BridgeBot } from '../src/bot.js';
 
 /**
- * Working-draft tests: the '⏳' placeholder created at turn start is the
+ * Working-draft tests: the 'Working.' placeholder created at turn start is the
  * feedback backbone — first content flush edits it, and a draft that
  * never receives content is deleted rather than left rotting in the chat.
  */
@@ -78,7 +78,7 @@ async function runTurn(bot: unknown): Promise<void> {
   }
 }
 
-describe('working draft (⏳ placeholder)', () => {
+describe('working draft (immediate Working. placeholder)', () => {
   it('creates the draft immediately at turn start, before any content', async () => {
     const transport = fakeTransport();
     const acp = fakeAcp([{ text: 'respuesta', delayMs: 900 }]);
@@ -86,7 +86,7 @@ describe('working draft (⏳ placeholder)', () => {
     await runTurn(bot);
     // The first send must be the placeholder — content edits reuse it.
     const firstSendText = transport.send.mock.calls[0][1] as string;
-    expect(firstSendText).toBe('⏳');
+    expect(firstSendText).toBe('Working.');
     // The streamed content must EDIT message 111, not send a new message.
     const editTexts = transport.edit.mock.calls.map((c) => c[2] as string);
     expect(editTexts.some((t) => t.includes('respuesta'))).toBe(true);
@@ -100,7 +100,7 @@ describe('working draft (⏳ placeholder)', () => {
     const acp = fakeAcp([{ delayMs: 300 }]);
     const bot = makeBot(transport, acp);
     await runTurn(bot);
-    expect(transport.send.mock.calls[0][1]).toBe('⏳');
+    expect(transport.send.mock.calls[0][1]).toBe('Working.');
     expect(transport.deleteMessage).toHaveBeenCalledWith(123, 111);
   });
 
@@ -110,6 +110,6 @@ describe('working draft (⏳ placeholder)', () => {
     const bot = makeBot(transport, acp, false);
     await runTurn(bot);
     const firstSendText = transport.send.mock.calls[0]?.[1] as string | undefined;
-    expect(firstSendText).not.toBe('⏳');
+    expect(firstSendText).not.toBe('Working.');
   });
 });
