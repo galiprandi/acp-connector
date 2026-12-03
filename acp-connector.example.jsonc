@@ -62,6 +62,16 @@
   // Stream responses with message edits (default: true)
   "streaming": true,
 
+  // Telegram native streaming drafts in private chats (default: true).
+  // An ephemeral bubble shows Thinking… / thoughts / tool activity / plan
+  // / response progress live, and only the clean final answer persists in
+  // chat history. Groups and Discord fall back to classic streaming.
+  "nativeDrafts": true,
+
+  // Show Telegram's native Stop button on streaming drafts (default: true).
+  // /stop keeps working either way.
+  "nativeStopButton": true,
+
   // Echo prompts injected via jobs, HTTP, or A2A into the chat (default: true)
   // Shows the prompt text with a source label (⏰ [job], 🌐 [http], 🔁 [a2a])
   // so you can see what triggered the agent's response

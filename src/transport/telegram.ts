@@ -43,6 +43,8 @@ export interface TelegramLike {
     /** Present on the real client; wrapped by the transport to observe poll success. */
     getUpdates?(p: Record<string, unknown>, signal?: AbortSignal): Promise<unknown>;
     deleteMessage(p: Record<string, unknown>): Promise<unknown>;
+    deleteWebhook(p: Record<string, unknown>): Promise<unknown>;
+    sendMessageDraft(p: Record<string, unknown>): Promise<unknown>;
   };
   on(kind: string | string[], handler: (ctx: Context) => unknown): unknown;
   catch(handler: (err: unknown, ctx: Context) => unknown): unknown;
@@ -202,6 +204,14 @@ export class TelegramTransport implements PlatformTransport {
     this.bot.on('message', async (ctx) => {
       if (ctx.message) await handlers.onMessage(normalizeMessage(ctx.message));
     });
+    if (handlers.onGenerationStopped) {
+      const gs = handlers.onGenerationStopped;
+      this.bot.on('stopped_message_generation', (ctx) => {
+        const chat = (ctx.update as { stopped_message_generation?: { chat?: { id?: number } } })
+          .stopped_message_generation?.chat;
+        if (chat?.id != null) gs({ chatId: chat.id });
+      });
+    }
     if (handlers.onCallback) {
       const cb = handlers.onCallback;
       this.bot.on('callback_query', async (ctx) => {
@@ -234,6 +244,13 @@ export class TelegramTransport implements PlatformTransport {
         // failures from the logs and health probe, and its 409 budget
         // (~10×5s) would layer a second policy under ours. The supervisor
         // is the single owner of retry behavior: every failure surfaces.
+        // Drop any updates queued while we were down — replaying stale
+        // commands after a restart is never what the user wants. There is
+        // no drop flag on getUpdates itself; deleteWebhook clears the
+        // backlog even when no webhook was ever set (documented trick).
+        if (typeof this.bot.api.deleteWebhook === 'function') {
+          await this.bot.api.deleteWebhook({ drop_pending_updates: true }).catch(() => false);
+        }
         await this.bot.startPolling(undefined, { retry: false });
         return; // the pump ends cleanly only when stop() aborts it
       } catch (err) {
@@ -457,6 +474,33 @@ export class TelegramTransport implements PlatformTransport {
     const [e] = await withRetry(() =>
       tryC(
         () => this.bot.api.sendChatAction({ chat_id: chatId, action: 'typing' }),
+        mapTelegramError
+      )
+    );
+    if (e) {
+      this._track(e);
+      return [e, null];
+    }
+    return [null, undefined];
+  }
+
+  /** Native streaming draft — private chats only; group/channel attempts
+   * come back as api errors and callers fall back to send/edit streaming. */
+  async sendDraft(
+    chatId: ChatId,
+    draftId: number,
+    text: string,
+    opts?: { canStop?: boolean }
+  ): Promise<Result<void>> {
+    const [e] = await withRetry(() =>
+      tryC(
+        () =>
+          this.bot.api.sendMessageDraft({
+            chat_id: Number(chatId),
+            draft_id: draftId,
+            text,
+            ...(opts?.canStop ? { can_stop: true } : {}),
+          }),
         mapTelegramError
       )
     );

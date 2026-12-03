@@ -77,6 +77,8 @@ interface BridgeBotOpts {
   allowedUserIds?: number[];
   agentCmd: string;
   showThoughts?: boolean;
+  nativeDrafts?: boolean;
+  nativeStopButton?: boolean;
   showTools?: boolean;
   showPlan?: boolean;
   streaming?: boolean;
@@ -113,6 +115,8 @@ export class BridgeBot extends BaseBot {
     allowedUserIds = [],
     agentCmd,
     showThoughts = false,
+    nativeDrafts = true,
+    nativeStopButton = true,
     showTools = true,
     showPlan = true,
     streaming = true,
@@ -133,6 +137,8 @@ export class BridgeBot extends BaseBot {
       acp,
       agentCmd,
       showThoughts,
+      nativeDrafts,
+      nativeStopButton,
       showTools,
       showPlan,
       streaming,
@@ -178,6 +184,10 @@ export class BridgeBot extends BaseBot {
         }
       },
       onCallback: (cb) => this._onCallback(cb),
+      onGenerationStopped: (info) => {
+        // Native Stop button on a streaming draft — same machinery as /stop.
+        void this._handleStopCommand(info.chatId);
+      },
     });
     // Register the command menu — typing "/" in Telegram shows these
     // with descriptions instead of making users memorize the grammar.
@@ -617,7 +627,26 @@ export class BridgeBot extends BaseBot {
     this._must(await this.transport.deleteMessage(chatId, messageId));
   }
 
+  protected _supportsDrafts(): boolean {
+    return typeof this.transport.sendDraft === 'function';
+  }
+
+  protected async _sendDraftToPlatform(
+    draftId: number,
+    text: string,
+    opts?: { canStop?: boolean }
+  ): Promise<void> {
+    const chatId = this._currentChannel() as number;
+    if (!chatId || !this.transport.sendDraft) throw new Error('drafts unsupported');
+    const [e] = await this.transport.sendDraft(chatId, draftId, text, opts);
+    if (e) throw new Error(`${e.kind}: ${e.message}`);
+  }
+
   protected _sendTypingTo(chatId: string | number): void {
+    // Native drafts supersede the typing indicator on Telegram: the empty
+    // draft already renders 'Thinking…' continuously, without the 5s
+    // expiry dance. Typing stays for platforms without drafts (Discord).
+    if (this.draftActive) return;
     if (!this.transport.typing) return;
     void this.transport.typing(chatId).then(([e]) => {
       if (e) log.debug(`typing indicator failed (${e.kind}): ${e.message}`);

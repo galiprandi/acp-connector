@@ -89,6 +89,8 @@ export interface InboundCallback {
 export interface TransportEventHandlers {
   onMessage(msg: InboundMessage): Promise<void> | void;
   onCallback?(cb: InboundCallback): Promise<void> | void;
+  /** Native Stop button pressed on a streaming draft (Telegram private chats). */
+  onGenerationStopped?(info: { chatId: ChatId }): void;
 }
 
 /**
@@ -125,6 +127,19 @@ export interface PlatformTransport {
   react?(chatId: ChatId, messageId: ChatId, emoji: string, remove?: boolean): Promise<Result<void>>;
   answerCallback?(callbackId: string, text?: string, alert?: boolean): Promise<Result<void>>;
   typing?(chatId: ChatId): Promise<Result<void>>;
+  /**
+   * Telegram native streaming draft (Bot API 9.5+, private chats only).
+   * Ephemeral ~30s preview: refresh updates the same draft (animated when
+   * draftId is reused); empty text renders the native 'Thinking…' state.
+   * Platforms without drafts simply omit this method — callers fall back
+   * to send/edit streaming.
+   */
+  sendDraft?(
+    chatId: ChatId,
+    draftId: number,
+    text: string,
+    opts?: { canStop?: boolean }
+  ): Promise<Result<void>>;
   fileUrl?(fileId: string): Promise<Result<string>>;
   sendFile?(
     chatId: ChatId,

@@ -176,6 +176,12 @@ export interface BridgeConfig {
   showThoughts?: boolean;
   showTools?: boolean;
   showPlan?: boolean;
+  /** Telegram native streaming drafts in private chats (default true).
+   * Ephemeral Thinking…/tools/plan/progress bubble; the persisted message
+   * is the clean final response only. */
+  nativeDrafts?: boolean;
+  /** Show Telegram's native Stop button on streaming drafts (default true). */
+  nativeStopButton?: boolean;
   streaming?: boolean;
   echoInjectedPrompts?: boolean;
   /**

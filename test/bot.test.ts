@@ -387,9 +387,13 @@ describe('BridgeBot', () => {
     const handler = onMessage;
     await handler({ chat: { id: 123 }, text: 'hi' });
     await vi.advanceTimersByTimeAsync(1000);
-    expect(mockT.send).toHaveBeenCalledWith(123, 'thinking...', {
-      parseMode: 'Markdown',
-    });
+    // Thoughts render ephemerally in the composed streaming view (brain
+    // prefix) — they are never plain final-message content anymore.
+    expect(mockT.send).toHaveBeenCalledWith(
+      123,
+      expect.stringContaining('🧠 thinking...'),
+      expect.objectContaining({ parseMode: 'Markdown' })
+    );
   });
 
   it('auto-approves permission when agentCmd includes dangerous', async () => {
@@ -1421,7 +1425,9 @@ describe('BridgeBot', () => {
     const calls = mockT.send.mock.calls.filter((c) => c[0] === 123);
     const text = calls.map((c) => c[1]).join('') + mockT.edit.mock.calls.map((c) => c[2]).join('');
     expect(text).toContain('Read file');
-    expect(text).toContain('in_progress');
+    // Status renders as an icon and the ACP kind drives the action icon.
+    expect(text).toContain('▸');
+    expect(text).toContain('📄');
   });
 
   it('hides tool_call update when showTools is false', async () => {
@@ -1470,7 +1476,7 @@ describe('BridgeBot', () => {
     const calls = mockT.send.mock.calls.filter((c) => c[0] === 123);
     const text = calls.map((c) => c[1]).join('') + mockT.edit.mock.calls.map((c) => c[2]).join('');
     expect(text).toContain('Run tests');
-    expect(text).toContain('completed');
+    expect(text).toContain('✓');
   });
 
   // --- Plan updates ---
@@ -2419,5 +2425,155 @@ describe('command source isolation', () => {
     await vi.advanceTimersByTimeAsync(1000);
     expect(onCommand).toHaveBeenCalled();
     expect(acp.prompt).not.toHaveBeenCalled();
+  });
+});
+
+// --- Native streaming drafts (Telegram private chats) ---
+
+describe('BridgeBot native drafts', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const createDraftBot = (overrides: BotOverrides = {}) => {
+    const acp = createMockAcp();
+    mockT.sendDraft = vi.fn(async (): Promise<Result<void>> => [null, undefined]);
+    const bot = new BridgeBot({
+      acp: acp as unknown as AcpClient,
+      transport: mockT,
+      allowedChatIds: [123],
+      agentCmd: 'acp-agent serve',
+      ...overrides,
+    });
+    return { bot, acp };
+  };
+
+  it('sends an empty draft at turn start (native Thinking…)', async () => {
+    const { bot } = createDraftBot();
+    await bot.start();
+    await onMessage({ chat: { id: 123 }, text: 'hi' });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(mockT.sendDraft).toHaveBeenCalledWith(123, expect.any(Number), '', {
+      canStop: true,
+    });
+  });
+
+  it('streams composed sections into the draft, not a real message', async () => {
+    const { bot, acp } = createDraftBot({ showThoughts: true });
+    await bot.start();
+    acp._pushUpdate({
+      kind: 'update',
+      update: { sessionUpdate: 'agent_thought', content: { type: 'text', text: 'pondering' } },
+    });
+    acp._pushUpdate({
+      kind: 'update',
+      update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'answer' } },
+    });
+    await onMessage({ chat: { id: 123 }, text: 'hi' });
+    await vi.advanceTimersByTimeAsync(1000);
+    const draftTexts = mockT.sendDraft.mock.calls.map((c) => c[2]).join('\n');
+    expect(draftTexts).toContain('answer');
+    // No edit-based streaming happens while the draft carries feedback —
+    // the only real message is the single final send at turn end.
+    expect(mockT.edit).not.toHaveBeenCalled();
+    const sends = mockT.send.mock.calls.filter(
+      (c) => c[0] === 123 && typeof c[1] === 'string' && c[1].includes('answer')
+    );
+    expect(sends).toHaveLength(1);
+  });
+
+  it('persists only the clean response at turn end', async () => {
+    const { bot, acp } = createDraftBot({ showThoughts: true, showTools: true });
+    await bot.start();
+    acp._pushUpdate({
+      kind: 'update',
+      update: { sessionUpdate: 'agent_thought', content: { type: 'text', text: 'pondering' } },
+    });
+    acp._pushUpdate({
+      kind: 'update',
+      update: {
+        sessionUpdate: 'tool_call',
+        toolCallId: 'tc1',
+        title: 'Read file',
+        status: 'completed',
+        kind: 'read',
+      },
+    });
+    acp._pushUpdate({
+      kind: 'update',
+      update: {
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text: 'clean answer' },
+      },
+    });
+    await onMessage({ chat: { id: 123 }, text: 'hi' });
+    await vi.advanceTimersByTimeAsync(1000);
+    const sentTexts = mockT.send.mock.calls.filter((c) => c[0] === 123).map((c) => c[1]);
+    const finalMsg = sentTexts.find((t) => typeof t === 'string' && t.includes('clean answer'));
+    expect(finalMsg).toBeDefined();
+    expect(finalMsg).not.toContain('pondering');
+    expect(finalMsg).not.toContain('Read file');
+    expect(finalMsg).not.toContain('🧠');
+  });
+
+  it('omits canStop when nativeStopButton is false', async () => {
+    const { bot } = createDraftBot({ nativeStopButton: false });
+    await bot.start();
+    await onMessage({ chat: { id: 123 }, text: 'hi' });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(mockT.sendDraft).toHaveBeenCalledWith(123, expect.any(Number), '', {
+      canStop: false,
+    });
+  });
+
+  it('falls back to classic streaming when the draft errors', async () => {
+    const acp = createMockAcp();
+    mockT.sendDraft = vi.fn(
+      async (): Promise<Result<void>> => [
+        { kind: 'api', message: 'drafts not allowed here' } as never,
+        null,
+      ]
+    );
+    const fallbackBot = new BridgeBot({
+      acp: acp as unknown as AcpClient,
+      transport: mockT,
+      allowedChatIds: [123],
+      agentCmd: 'acp-agent serve',
+    });
+    await fallbackBot.start();
+    acp._pushUpdate({
+      kind: 'update',
+      update: {
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text: 'fallback answer' },
+      },
+    });
+    await onMessage({ chat: { id: 123 }, text: 'hi' });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(mockT.send).toHaveBeenCalledWith(
+      123,
+      expect.stringContaining('fallback answer'),
+      expect.anything()
+    );
+  });
+
+  it('does not use drafts when nativeDrafts is false', async () => {
+    const { bot, acp } = createDraftBot({ nativeDrafts: false });
+    await bot.start();
+    acp._pushUpdate({
+      kind: 'update',
+      update: {
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text: 'plain stream' },
+      },
+    });
+    await onMessage({ chat: { id: 123 }, text: 'hi' });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(mockT.sendDraft).not.toHaveBeenCalled();
   });
 });

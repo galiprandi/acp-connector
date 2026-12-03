@@ -5,6 +5,21 @@ All notable changes to acp-connector will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.27.0] - 2026-12-03
+
+### Added
+- **Telegram native streaming drafts in private chats** (`nativeDrafts`, default true): the turn now lives in an ephemeral native draft bubble — empty draft renders Telegram's own `Thinking…` instantly, then thoughts (🧠), tool activity, plan and the response itself stream in with native animation. When the turn ends only the **clean final response** is persisted as a real message: process output (thoughts/tools/plan) was visible live but never pollutes chat history. Groups and Discord keep the classic send/edit streaming automatically — drafts are private-chat-only by Bot API design
+- **Tool activity lines with action icons by ACP `kind`**: `search` 🔍, `fetch` 🌐, `execute` 💻, `read` 📄, `edit` ✍️, `think` 🧠, generic 🔧 — harness-independent because kinds come from the protocol, not tool names. Status renders as `✓` completed / `▸` running / `◦` pending / `✗` failed
+- **Native Stop button** (`nativeStopButton`, default true): drafts are sent with `can_stop`, so Telegram renders a native stop control while generating; pressing it fires `stopped_message_generation`, wired into the same cancellation state machine as `/stop` (which keeps working regardless)
+- **Draft heartbeat**: a 20s refresh keeps the draft alive through long silent tool stretches — Telegram discards drafts ~30s after the last update
+- **Stale-update drop on startup**: polling starts after `deleteWebhook({drop_pending_updates: true})` so messages queued while the bridge was down are never replayed after a restart
+
+### Changed
+- **Thoughts, tools and plan no longer persist in final messages on any platform**: they render ephemerally in the streaming view during the turn, and the terminal message is re-edited (or sent, for drafts) to the clean response only. This is what `showThoughts` was always meant to be — process visibility without confusing process output with the answer
+- **Thinking collapses once content flows**: the 🧠 section is visible while the model reasons and yields to the response when it starts streaming
+- **Typing indicator on Telegram only when no draft covers the turn**: the native draft supersedes it (same purpose, no 5s expiry dance); Discord and non-streaming fallback turns keep typing as before
+- **`node-telegram-bot-api` 2.4.0 → 2.5.0**: Bot API 10.5 support including typed `can_stop`/`keep_on_stop` draft params, plus the polling shutdown fix
+
 ## [0.26.0] - 2026-12-03
 
 ### Changed

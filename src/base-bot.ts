@@ -16,6 +16,17 @@ import type { TransportHealth } from './transport/types.js';
 import type { WebhookEmitter } from './webhooks.js';
 
 const STREAM_BATCH_MS = 800;
+
+/** Tool-call kind → action icon (ACP standard kinds, harness-independent).
+ * Unknown/absent kinds fall back to the generic wrench at render time. */
+const TOOL_KIND_ICONS: Record<string, string> = {
+  search: '🔍',
+  fetch: '🌐',
+  execute: '💻',
+  read: '📄',
+  edit: '✍️',
+  think: '🧠',
+};
 const MAX_QUEUE = 100;
 
 export interface BaseBotOpts {
@@ -24,6 +35,10 @@ export interface BaseBotOpts {
   showThoughts: boolean;
   showTools: boolean;
   showPlan: boolean;
+  /** Telegram native streaming drafts in private chats (default true). */
+  nativeDrafts?: boolean;
+  /** Show Telegram's native Stop button on streaming drafts (default true). */
+  nativeStopButton?: boolean;
   streaming: boolean;
   echoInjectedPrompts: boolean;
   mediaHandler: MediaHandler | null;
@@ -99,6 +114,8 @@ export abstract class BaseBot implements PlatformBot {
   protected showThoughts: boolean;
   protected showTools: boolean;
   protected showPlan: boolean;
+  protected nativeDrafts: boolean;
+  protected nativeStopButton: boolean;
   protected streaming: boolean;
   protected echoInjectedPrompts: boolean;
   protected mediaHandler: MediaHandler | null;
@@ -117,6 +134,14 @@ export abstract class BaseBot implements PlatformBot {
   protected toolCalls: Map<string, { title?: string; status?: string; kind?: string }>;
   protected planText: string;
   protected typingTimer: NodeJS.Timeout | null;
+  /** Model reasoning accumulated separately — ephemeral draft material,
+   * never part of the persisted final message. */
+  protected thoughtBuffer: string;
+  /** Native-draft turn state: active while a Telegram draft carries the
+   * streaming feedback instead of a real (editable) message. */
+  protected draftActive: boolean;
+  protected draftSeq: number;
+  protected draftHeartbeatTimer: NodeJS.Timeout | null;
   protected startedAt: number;
   protected previewLength: number;
   protected platformName: string;
@@ -152,6 +177,8 @@ export abstract class BaseBot implements PlatformBot {
     showThoughts,
     showTools,
     showPlan,
+    nativeDrafts = true,
+    nativeStopButton = true,
     streaming,
     echoInjectedPrompts,
     mediaHandler,
@@ -173,6 +200,8 @@ export abstract class BaseBot implements PlatformBot {
     this.showThoughts = showThoughts;
     this.showTools = showTools;
     this.showPlan = showPlan;
+    this.nativeDrafts = nativeDrafts;
+    this.nativeStopButton = nativeStopButton;
     this.streaming = streaming;
     this.echoInjectedPrompts = echoInjectedPrompts;
     this.mediaHandler = mediaHandler;
@@ -190,6 +219,10 @@ export abstract class BaseBot implements PlatformBot {
     this.toolCalls = new Map();
     this.planText = '';
     this.typingTimer = null;
+    this.thoughtBuffer = '';
+    this.draftActive = false;
+    this.draftSeq = 0;
+    this.draftHeartbeatTimer = null;
     this.startedAt = Date.now();
     this.previewLength = Math.max(20, Math.floor(logPreviewLength ?? 150));
     this.platformName = platformName;
@@ -1183,10 +1216,25 @@ export abstract class BaseBot implements PlatformBot {
     });
     tlog.info('turn started');
     this.streamBuffer = '';
+    this.thoughtBuffer = '';
     this.currentMessageId = null;
     this.streamDirty = false;
     this.currentChannelId = channelId;
     this.toolCalls = new Map();
+    // Native-draft turns: the ephemeral Telegram draft carries all feedback
+    // (empty = native 'Thinking…'), so the first real message only exists
+    // when the final response is persisted. Fire-and-forget — a failure
+    // here just means the first flush degrades to classic streaming.
+    this.draftActive = false;
+    if (this.streaming && this.nativeDrafts && this._supportsDrafts()) {
+      this.draftActive = true;
+      this.draftSeq += 1;
+      const seq = this.draftSeq;
+      this._sendDraftToPlatform(seq, '', { canStop: this.nativeStopButton }).catch(() => {
+        if (this.draftSeq === seq) this.draftActive = false;
+      });
+      this._startDraftHeartbeat();
+    }
     // Typing runs in every mode from turn start to turn end: the user
     // wants the native 'typing…' indicator always-on. Streaming edits may
     // clear it momentarily, but the 4s refresh keeps it effectively
@@ -1222,7 +1270,8 @@ export abstract class BaseBot implements PlatformBot {
         if (message.update) this._handleUpdate(message.update);
       }
 
-      this._flushStream();
+      await this._flushStream();
+      await this._finalizeTurnMessage();
       await this._flushOverflow();
 
       const respLen = this.streamBuffer.length;
@@ -1279,11 +1328,14 @@ export abstract class BaseBot implements PlatformBot {
     // messages (Stopped/Error) are sent separately either way.
     this._cancelPendingPermission();
     this._stopTypingLoop();
+    this._stopDraftHeartbeat();
+    this.draftActive = false;
     this.busy = false;
     this.busySince = null;
     this.lastTurnEndAt = Date.now();
     this.currentMessageId = null;
     this.streamBuffer = '';
+    this.thoughtBuffer = '';
 
     // The turn settled with a stop in flight — this is the earliest
     // moment "Stopped" is true, however it ended (cancelled, error,
@@ -1310,7 +1362,7 @@ export abstract class BaseBot implements PlatformBot {
       // last one expire (~5s). The user already knows it's stopping.
       if (this.cancelState) return;
       this._sendTypingIndicator();
-    }, 4000);
+    }, 3000);
     this.typingTimer.unref?.();
   }
 
@@ -1373,7 +1425,7 @@ export abstract class BaseBot implements PlatformBot {
         break;
       case 'agent_thought_chunk':
         if (this.showThoughts && update.content?.type === 'text') {
-          this.streamBuffer += update.content.text;
+          this.thoughtBuffer += update.content.text;
           this.streamDirty = true;
           if (this.streaming) this._scheduleStreamFlush();
         }
@@ -1389,7 +1441,7 @@ export abstract class BaseBot implements PlatformBot {
                 .join('')
             : update.content?.text || '';
           if (thoughtText) {
-            this.streamBuffer += thoughtText;
+            this.thoughtBuffer += thoughtText;
             this.streamDirty = true;
             if (this.streaming) this._scheduleStreamFlush();
           }
@@ -1402,9 +1454,6 @@ export abstract class BaseBot implements PlatformBot {
           const status = update.status || 'pending';
           const kind = update.kind || '';
           if (tcId) this.toolCalls.set(tcId, { title, status, kind });
-          const label = title || kind || `tool:${tcId.slice(-8)}`;
-          const line = `\n🔧 _${label} — ${status}_\n`;
-          this.streamBuffer += line;
           this.streamDirty = true;
           if (this.streaming) this._scheduleStreamFlush();
         }
@@ -1417,9 +1466,6 @@ export abstract class BaseBot implements PlatformBot {
           const status = update.status || existing.status || 'in_progress';
           const kind = update.kind || existing.kind || '';
           if (tcId) this.toolCalls.set(tcId, { title, status, kind });
-          const label = title || kind || `tool:${tcId.slice(-8)}`;
-          const line = `\n🔧 _${label} — ${status}_\n`;
-          this.streamBuffer += line;
           this.streamDirty = true;
           if (this.streaming) this._scheduleStreamFlush();
         }
@@ -1437,8 +1483,7 @@ export abstract class BaseBot implements PlatformBot {
             }
           );
           if (lines.length > 0) {
-            this.planText = `\n📋 _Plan:_\n${lines.join('\n')}\n`;
-            this.streamBuffer += this.planText;
+            this.planText = `📋 Plan\n${lines.join('\n')}`;
             this.streamDirty = true;
             if (this.streaming) this._scheduleStreamFlush();
           }
@@ -1467,6 +1512,56 @@ export abstract class BaseBot implements PlatformBot {
     }
   }
 
+  /**
+   * Compose the live turn display: ephemeral process sections (thinking,
+   * tools, plan) followed by the response content accumulated so far.
+   * Thinking collapses once real content flows — it already served its
+   * purpose and would only push the answer down. This text is what the
+   * native draft (or fallback stream message) shows; the final persisted
+   * message is always `streamBuffer` alone.
+   */
+  protected _composeDisplay(): string {
+    const parts: string[] = [];
+    if (this.showThoughts && this.thoughtBuffer && !this.streamBuffer.trim()) {
+      const tail = this.thoughtBuffer.slice(-600).trim();
+      if (tail) parts.push(`🧠 ${tail}`);
+    }
+    if (this.showTools && this.toolCalls.size > 0) {
+      const lines = [...this.toolCalls.values()].slice(-8).map((t) => {
+        const statusIcon =
+          t.status === 'completed'
+            ? '✓'
+            : t.status === 'failed'
+              ? '✗'
+              : t.status === 'in_progress'
+                ? '▸'
+                : '◦';
+        const kindIcon = TOOL_KIND_ICONS[t.kind || ''] || '🔧';
+        const label = (t.title || 'tool').replace(/\n/g, ' ').slice(0, 60);
+        return `${statusIcon} ${kindIcon} ${label}`;
+      });
+      parts.push(lines.join('\n'));
+    }
+    if (this.showPlan && this.planText) parts.push(this.planText);
+    if (this.streamBuffer) parts.push(this.streamBuffer);
+    return parts.join('\n\n');
+  }
+
+  /** Whether the platform carries native streaming drafts (Telegram private). */
+  protected _supportsDrafts(): boolean {
+    return false;
+  }
+
+  /** Send/update the native draft. Platforms without drafts never get here
+   * (gated by _supportsDrafts); implementation throws on failure. */
+  protected async _sendDraftToPlatform(
+    _draftId: number,
+    _text: string,
+    _opts?: { canStop?: boolean }
+  ): Promise<void> {
+    throw new Error('drafts unsupported');
+  }
+
   protected _scheduleStreamFlush(): void {
     if (this.streamTimer) return;
     this.streamTimer = setTimeout(() => {
@@ -1480,11 +1575,30 @@ export abstract class BaseBot implements PlatformBot {
       clearTimeout(this.streamTimer);
       this.streamTimer = null;
     }
-    if (!this.streamDirty || !this.streamBuffer) return;
+    if (!this.streamDirty) return;
     this.streamDirty = false;
-
-    const text = this.streamBuffer.slice(0, this.maxLen);
     if (!this._currentChannel()) return;
+
+    // Native-draft path: the ephemeral draft carries everything — process
+    // sections included — and the persisted message only exists at turn end.
+    if (this.draftActive) {
+      const text = this._composeDisplay().slice(0, this.maxLen);
+      if (!text) return; // empty draft already shows the native Thinking…
+      try {
+        await this._sendDraftToPlatform(this.draftSeq, text, {
+          canStop: this.nativeStopButton,
+        });
+      } catch {
+        // Draft broke mid-turn (unsupported chat, API error) — degrade to
+        // classic send/edit streaming for the rest of the turn.
+        this.draftActive = false;
+        this._stopDraftHeartbeat();
+      }
+      return;
+    }
+
+    const text = this._composeDisplay().slice(0, this.maxLen);
+    if (!text) return;
 
     try {
       if (!this.currentMessageId) {
@@ -1496,8 +1610,86 @@ export abstract class BaseBot implements PlatformBot {
     } catch {
       // edit/send failures are non-fatal; platform impls handle markdown fallback
     }
+    // Telegram clears typing on every bot message/edit — re-arm it right
+    // after the flush instead of waiting for the next loop tick, or the
+    // indicator is dead most of the time during streaming. Throttled: a
+    // streaming flush can fire every 800ms, doubling API pressure helps no one.
+    this._rearmTyping();
   }
 
+  /**
+   * Finalize the persisted output once the turn ends. Draft turns persist
+   * ONLY the clean response — thinking/tools/plan were ephemeral and die
+   * with the draft. Classic streamed turns re-edit the mixed preview into
+   * the clean final text, so process noise never lingers in chat history.
+   */
+  protected async _finalizeTurnMessage(): Promise<void> {
+    const content = this.streamBuffer.slice(0, this.maxLen);
+    if (this.draftActive) {
+      if (content && this._currentChannel()) {
+        try {
+          await this._sendNewMessage(content);
+        } catch {
+          // final send failure is non-fatal; the draft already showed it
+        }
+      }
+      return;
+    }
+    if (!this.currentMessageId) {
+      // Nothing streamed (non-streaming mode or a turn with no updates) —
+      // send whatever content exists as a fresh message.
+      if (content && this._currentChannel()) {
+        try {
+          await this._sendNewMessage(content);
+        } catch {
+          // non-fatal
+        }
+      }
+      return;
+    }
+    if (!content) return;
+    if (this._composeDisplay().slice(0, this.maxLen) !== content) {
+      try {
+        await this._editMessage(this.currentMessageId, content);
+      } catch {
+        // cosmetic cleanup — the mixed message is acceptable degradation
+      }
+    }
+  }
+
+  /** Heartbeat keeping the native draft alive through long silent tool
+   * stretches — Telegram discards drafts ~30s after the last update. */
+  protected _startDraftHeartbeat(): void {
+    this._stopDraftHeartbeat();
+    this.draftHeartbeatTimer = setInterval(() => {
+      if (!this.draftActive || this.cancelState) return;
+      const text = this._composeDisplay().slice(0, this.maxLen);
+      this._sendDraftToPlatform(this.draftSeq, text, { canStop: this.nativeStopButton }).catch(
+        () => {}
+      );
+    }, 20000);
+    this.draftHeartbeatTimer.unref?.();
+  }
+
+  protected _stopDraftHeartbeat(): void {
+    if (this.draftHeartbeatTimer) {
+      clearInterval(this.draftHeartbeatTimer);
+      this.draftHeartbeatTimer = null;
+    }
+  }
+
+  private lastTypingRearmAt = 0;
+
+  /** Re-send typing immediately if the last one is stale — used after
+   * outbound message activity that clears the indicator. */
+  protected _rearmTyping(): void {
+    if (!this.typingTimer) return; // no active turn loop — nothing to re-arm
+    if (this.cancelState) return;
+    const now = Date.now();
+    if (now - this.lastTypingRearmAt < 2000) return;
+    this.lastTypingRearmAt = now;
+    this._sendTypingIndicator();
+  }
 
   protected async _flushOverflow(): Promise<void> {
     const text = this.streamBuffer;

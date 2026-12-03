@@ -1,6 +1,6 @@
 {
   "name": "acp-connector",
-  "version": "0.26.0",
+  "version": "0.27.0",
   "description": "Thin bridge connecting messaging platforms to any ACP-compatible coding agent",
   "type": "module",
   "bin": {
@@ -59,7 +59,7 @@
     "discord.js": "^14.27.0",
     "dotenv": "^16.4.0",
     "node-cron": "^4.0.0",
-    "node-telegram-bot-api": "2.4.0",
+    "node-telegram-bot-api": "2.5.0",
     "zod": "^4.6.5"
   },
   "devDependencies": {

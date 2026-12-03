@@ -27,6 +27,9 @@ function scriptedBot(script: Array<'hang' | Error>) {
       sendPhoto: vi.fn(async () => ({ message_id: 1 })),
       sendDocument: vi.fn(async () => ({ message_id: 1 })),
       getUpdates: vi.fn(async () => []),
+      deleteWebhook: vi.fn(async () => true),
+      deleteMessage: vi.fn(async () => true),
+      sendMessageDraft: vi.fn(async () => true),
     },
     on(kind: string, handler: (ctx: unknown) => unknown) {
       handlers.set(kind, handler);
