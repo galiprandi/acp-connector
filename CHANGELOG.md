@@ -5,6 +5,11 @@ All notable changes to acp-connector will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.24.1] - 2026-12-03
+
+### Fixed
+- **`/sessions` listing footer** now shows the full subcommand surface (`new`, `<n|id>`, `rm <id>`) — switching was the only documented action, so creating a fresh session was undiscoverable from the listing itself
+
 ## [0.24.0] - 2026-12-03
 
 ### Added
