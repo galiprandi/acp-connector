@@ -269,8 +269,9 @@ describe('DiscordBot', () => {
     await vi.advanceTimersByTimeAsync(800);
     await vi.runAllTimersAsync();
 
-    expect(mockChannel.send).toHaveBeenCalledWith(expect.objectContaining({ content: 'Working.' }));
-    expect(mockMsgEdit).toHaveBeenCalledWith(expect.stringContaining('Hello world'));
+    expect(mockChannel.send).toHaveBeenCalledWith(
+      expect.objectContaining({ content: expect.stringContaining('Hello world') })
+    );
   });
 
   it('handles agent_message (non-chunk)', async () => {
@@ -409,7 +410,9 @@ describe('DiscordBot', () => {
     await vi.advanceTimersByTimeAsync(800);
     await vi.runAllTimersAsync();
 
-    expect(mockMsgEdit).toHaveBeenCalledWith(expect.stringContaining('thinking'));
+    expect(mockChannel.send).toHaveBeenCalledWith(
+      expect.objectContaining({ content: expect.stringContaining('thinking') })
+    );
   });
 
   it('sends stop reason when response is empty', async () => {

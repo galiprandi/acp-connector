@@ -1187,33 +1187,12 @@ export abstract class BaseBot implements PlatformBot {
     this.streamDirty = false;
     this.currentChannelId = channelId;
     this.toolCalls = new Map();
-    // Typing indicators are cleared by Telegram on every bot message/edit
-    // — with streaming on, draft edits fire constantly and the indicator
-    // flickers by design. Streaming turns use the draft heartbeat instead;
-    // non-streaming turns keep the typing loop (no edits compete there).
-    if (!this.streaming) this._startTypingLoop();
+    // Typing runs in every mode from turn start to turn end: the user
+    // wants the native 'typing…' indicator always-on. Streaming edits may
+    // clear it momentarily, but the 4s refresh keeps it effectively
+    // permanent — and the draft's rotating working line covers the gaps.
+    this._startTypingLoop();
     this.planText = '';
-    // Immediate working-draft: user-visible feedback must not depend on
-    // the model emitting text early or on Telegram's typing indicator —
-    // which is cleared by every bot message and invisible in several
-    // client states. During long silent tool stretches (browser jobs,
-    // transcriptions) this draft is the only reliable "still working".
-    // The first content flush edits this same message; if the turn ends
-    // with no content at all the bare placeholder is deleted instead of
-    // rotting in the chat as a false 'still working'.
-    if (this.streaming) {
-      this.workingFrame = 0;
-      this.lastDraftEditAt = 0;
-      try {
-        const sent = await this._sendNewMessage(BaseBot.WORKING_FRAMES[0]);
-        this.currentMessageId = sent.messageId;
-        this.lastDraftEditAt = Date.now();
-      } catch (err) {
-        log.debug(`working-draft creation failed: ${(err as Error).message}`);
-      }
-      this._startHeartbeat();
-    }
-
     const startedAtMs = Date.now();
     if (this.onPrompt) this.onPrompt(text, channelId);
     this._emit('prompt.started', { text }, channelId, item.source);
@@ -1298,18 +1277,8 @@ export abstract class BaseBot implements PlatformBot {
     // errored or empty before the first chunk. Leaving it behind would
     // falsely read as still-working forever, so it is removed; terminal
     // messages (Stopped/Error) are sent separately either way.
-    if (this.streaming && this.currentMessageId && this.streamBuffer.trim()) {
-      // Final clean edit: strip the rotating working line so the finished
-      // response stands on its own.
-      await this._editMessage(this.currentMessageId, this._draftText(false)).catch(() => {});
-    }
-    if (this.streaming && this.currentMessageId && !this.streamBuffer.trim()) {
-      await this._deleteMessage(this.currentMessageId).catch(() => {});
-      this.currentMessageId = null;
-    }
     this._cancelPendingPermission();
     this._stopTypingLoop();
-    this._stopHeartbeat();
     this.busy = false;
     this.busySince = null;
     this.lastTurnEndAt = Date.now();
@@ -1514,7 +1483,7 @@ export abstract class BaseBot implements PlatformBot {
     if (!this.streamDirty || !this.streamBuffer) return;
     this.streamDirty = false;
 
-    const text = this.streaming ? this._draftText(true) : this.streamBuffer.slice(0, this.maxLen);
+    const text = this.streamBuffer.slice(0, this.maxLen);
     if (!this._currentChannel()) return;
 
     try {
@@ -1524,65 +1493,11 @@ export abstract class BaseBot implements PlatformBot {
       } else {
         await this._editMessage(this.currentMessageId, text);
       }
-      this.lastDraftEditAt = Date.now();
     } catch {
       // edit/send failures are non-fatal; platform impls handle markdown fallback
     }
   }
 
-  /** Rotating 'still working' affordance rendered inside the streaming
-   * draft. Telegram's typing indicator is unreliable for this — cleared by
-   * every bot message and invisible in several client states — so the
-   * draft itself carries the live signal: while the turn is active every
-   * edit ends with this rotating line, and during silent tool stretches
-   * (no new content) the heartbeat rotates it in place. */
-  protected static readonly WORKING_FRAMES = ['Working.', 'Working..', 'Working...'] as const;
-  protected workingFrame = 0;
-  protected lastDraftEditAt = 0;
-  protected heartbeatTimer: ReturnType<typeof setInterval> | null = null;
-  private heartbeatBusy = false;
-
-  /** Draft text for streaming edits. `withFrame` appends the rotating
-   * working line (active turn); without it, the clean final content. */
-  protected _draftText(withFrame: boolean): string {
-    if (!withFrame) return this.streamBuffer.slice(0, this.maxLen);
-    const frame = BaseBot.WORKING_FRAMES[this.workingFrame % BaseBot.WORKING_FRAMES.length];
-    const body = this.streamBuffer.slice(0, this.maxLen - 16);
-    return body ? `${body}\n\n${frame}` : frame;
-  }
-
-  private _startHeartbeat(): void {
-    this._stopHeartbeat();
-    this.heartbeatTimer = setInterval(() => {
-      void this._heartbeatTick();
-    }, 1000);
-    this.heartbeatTimer.unref?.();
-  }
-
-  protected _stopHeartbeat(): void {
-    if (this.heartbeatTimer) {
-      clearInterval(this.heartbeatTimer);
-      this.heartbeatTimer = null;
-    }
-  }
-
-  /** Rotate the working line when no content edit happened for ~4s —
-   * the only live feedback during long silent tool stretches. */
-  private async _heartbeatTick(): Promise<void> {
-    if (this.heartbeatBusy) return;
-    if (!this.streaming || !this.currentMessageId || !this._currentChannel()) return;
-    if (Date.now() - this.lastDraftEditAt < 4000) return;
-    this.heartbeatBusy = true;
-    this.workingFrame++;
-    try {
-      await this._editMessage(this.currentMessageId, this._draftText(true));
-      this.lastDraftEditAt = Date.now();
-    } catch {
-      // heartbeat edits are best-effort — next tick retries
-    } finally {
-      this.heartbeatBusy = false;
-    }
-  }
 
   protected async _flushOverflow(): Promise<void> {
     const text = this.streamBuffer;

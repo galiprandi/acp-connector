@@ -271,7 +271,7 @@ describe('BridgeBot', () => {
     const handler = onMessage;
     await handler({ chat: { id: 123 }, text: 'hi' });
     await vi.advanceTimersByTimeAsync(1000);
-    expect(mockT.edit).toHaveBeenCalledWith(123, 1, 'Hello', { parseMode: 'Markdown' });
+    expect(mockT.send).toHaveBeenCalledWith(123, 'Hello', { parseMode: 'Markdown' });
   });
 
   it('handles agent_message (full message)', async () => {
@@ -287,7 +287,7 @@ describe('BridgeBot', () => {
     const handler = onMessage;
     await handler({ chat: { id: 123 }, text: 'hi' });
     await vi.advanceTimersByTimeAsync(1000);
-    expect(mockT.edit).toHaveBeenCalledWith(123, 1, 'Full response', {
+    expect(mockT.send).toHaveBeenCalledWith(123, 'Full response', {
       parseMode: 'Markdown',
     });
   });
@@ -375,7 +375,6 @@ describe('BridgeBot', () => {
       (c) => c[0] === 123 && c[1] !== '[end_turn]' && c[1] !== 'Working.'
     );
     expect(sends.length).toBe(0);
-    expect(mockT.deleteMessage).toHaveBeenCalledWith(123, 1);
   });
 
   it('forwards thoughts when showThoughts=true', async () => {
@@ -388,7 +387,7 @@ describe('BridgeBot', () => {
     const handler = onMessage;
     await handler({ chat: { id: 123 }, text: 'hi' });
     await vi.advanceTimersByTimeAsync(1000);
-    expect(mockT.edit).toHaveBeenCalledWith(123, 1, 'thinking...', {
+    expect(mockT.send).toHaveBeenCalledWith(123, 'thinking...', {
       parseMode: 'Markdown',
     });
   });

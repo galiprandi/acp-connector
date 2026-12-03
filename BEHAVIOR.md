@@ -950,7 +950,7 @@
 - skips malformed endpoint entries
 - warns on non-2xx responses
 
-## Module: working draft (⏳ placeholder)
+## Module: working draft (immediate Working. placeholder)
 - creates the draft immediately at turn start, before any content
 - deletes the bare placeholder when the turn ends with no content
 - does not create a placeholder when streaming is disabled

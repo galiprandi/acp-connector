@@ -5,6 +5,11 @@ All notable changes to acp-connector will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.26.0] - 2026-12-03
+
+### Changed
+- **Typing is the single working feedback again**, permanent in every mode from turn start to turn end (4s refresh) — the draft-carried rotating `Working.` line and turn-start placeholder are removed after user feedback; the streaming draft goes back to pure content, created at the first chunk. Typing keeps the 0.24 resilience improvements (withRetry + warn-level error tracking)
+
 ## [0.25.0] - 2026-12-03
 
 ### Changed
