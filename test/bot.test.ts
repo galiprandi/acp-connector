@@ -16,6 +16,7 @@ const mockT = {
   stop: vi.fn(),
   send: vi.fn(async (): Promise<Result<{ messageId: number }>> => [null, { messageId: 1 }]),
   edit: vi.fn(async (): Promise<Result<void>> => [null, undefined]),
+  deleteMessage: vi.fn(async (): Promise<Result<void>> => [null, undefined]),
   react: vi.fn(async (): Promise<Result<void>> => [null, undefined]),
   answerCallback: vi.fn(async (): Promise<Result<void>> => [null, undefined]),
   typing: vi.fn(async (): Promise<Result<void>> => [null, undefined]),
@@ -270,7 +271,7 @@ describe('BridgeBot', () => {
     const handler = onMessage;
     await handler({ chat: { id: 123 }, text: 'hi' });
     await vi.advanceTimersByTimeAsync(1000);
-    expect(mockT.send).toHaveBeenCalledWith(123, 'Hello', { parseMode: 'Markdown' });
+    expect(mockT.edit).toHaveBeenCalledWith(123, 1, 'Hello', { parseMode: 'Markdown' });
   });
 
   it('handles agent_message (full message)', async () => {
@@ -286,7 +287,7 @@ describe('BridgeBot', () => {
     const handler = onMessage;
     await handler({ chat: { id: 123 }, text: 'hi' });
     await vi.advanceTimersByTimeAsync(1000);
-    expect(mockT.send).toHaveBeenCalledWith(123, 'Full response', {
+    expect(mockT.edit).toHaveBeenCalledWith(123, 1, 'Full response', {
       parseMode: 'Markdown',
     });
   });
@@ -368,9 +369,13 @@ describe('BridgeBot', () => {
     const handler = onMessage;
     await handler({ chat: { id: 123 }, text: 'hi' });
     await vi.advanceTimersByTimeAsync(1000);
-    // No message sent because thought was ignored and no agent_message followed
-    const sends = mockT.send.mock.calls.filter((c) => c[0] === 123 && c[1] !== '[end_turn]');
+    // No content sent because thought was ignored — the working-draft
+    // placeholder is created but deleted bare at end of turn.
+    const sends = mockT.send.mock.calls.filter(
+      (c) => c[0] === 123 && c[1] !== '[end_turn]' && c[1] !== '⏳'
+    );
     expect(sends.length).toBe(0);
+    expect(mockT.deleteMessage).toHaveBeenCalledWith(123, 1);
   });
 
   it('forwards thoughts when showThoughts=true', async () => {
@@ -383,7 +388,7 @@ describe('BridgeBot', () => {
     const handler = onMessage;
     await handler({ chat: { id: 123 }, text: 'hi' });
     await vi.advanceTimersByTimeAsync(1000);
-    expect(mockT.send).toHaveBeenCalledWith(123, 'thinking...', {
+    expect(mockT.edit).toHaveBeenCalledWith(123, 1, 'thinking...', {
       parseMode: 'Markdown',
     });
   });
@@ -1415,7 +1420,7 @@ describe('BridgeBot', () => {
     await handler({ chat: { id: 123 }, text: 'hi' });
     await vi.advanceTimersByTimeAsync(1000);
     const calls = mockT.send.mock.calls.filter((c) => c[0] === 123);
-    const text = calls.map((c) => c[1]).join('');
+    const text = calls.map((c) => c[1]).join('') + mockT.edit.mock.calls.map((c) => c[2]).join('');
     expect(text).toContain('Read file');
     expect(text).toContain('in_progress');
   });
@@ -1464,7 +1469,7 @@ describe('BridgeBot', () => {
     await handler({ chat: { id: 123 }, text: 'hi' });
     await vi.advanceTimersByTimeAsync(1000);
     const calls = mockT.send.mock.calls.filter((c) => c[0] === 123);
-    const text = calls.map((c) => c[1]).join('');
+    const text = calls.map((c) => c[1]).join('') + mockT.edit.mock.calls.map((c) => c[2]).join('');
     expect(text).toContain('Run tests');
     expect(text).toContain('completed');
   });
@@ -1488,7 +1493,7 @@ describe('BridgeBot', () => {
     await handler({ chat: { id: 123 }, text: 'hi' });
     await vi.advanceTimersByTimeAsync(1000);
     const calls = mockT.send.mock.calls.filter((c) => c[0] === 123);
-    const text = calls.map((c) => c[1]).join('');
+    const text = calls.map((c) => c[1]).join('') + mockT.edit.mock.calls.map((c) => c[2]).join('');
     expect(text).toContain('Read file');
     expect(text).toContain('Write tests');
   });

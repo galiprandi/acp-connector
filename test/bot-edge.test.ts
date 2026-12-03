@@ -246,6 +246,7 @@ describe('BridgeBot edge cases', () => {
     bot.onCommand = vi.fn(async () => false);
     await bot.start();
     await bot.enqueuePrompt('/unknown', 123);
+    await vi.advanceTimersByTimeAsync(50);
     expect(acp.prompt).toHaveBeenCalledWith('/unknown');
   });
 
@@ -279,7 +280,10 @@ describe('BridgeBot edge cases', () => {
     await vi.advanceTimersByTimeAsync(2000);
     // The thought should be in the output
     const calls = mockT.send.mock.calls.concat(mockT.edit.mock.calls);
-    const allText = calls.map((c) => c[1] || '').join(' ');
+    const allText = calls
+      .flatMap((c) => [c[1], c[2]])
+      .filter((x) => typeof x === 'string')
+      .join(' ');
     expect(allText).toContain('thinking');
   });
 
@@ -297,7 +301,10 @@ describe('BridgeBot edge cases', () => {
     await sendMessage(bot, { chat: { id: 123 }, text: 'hi' });
     await vi.advanceTimersByTimeAsync(2000);
     const calls = mockT.send.mock.calls.concat(mockT.edit.mock.calls);
-    const allText = calls.map((c) => c[1] || '').join(' ');
+    const allText = calls
+      .flatMap((c) => [c[1], c[2]])
+      .filter((x) => typeof x === 'string')
+      .join(' ');
     expect(allText).not.toContain('thinking');
   });
 

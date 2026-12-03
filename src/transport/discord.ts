@@ -52,7 +52,7 @@ interface DiscordChannel {
   type?: number;
   send(payload: unknown): Promise<{ id: string }>;
   sendTyping(): Promise<unknown>;
-  messages: { fetch(id: string): Promise<DiscordMessage> };
+  messages: { fetch(id: string): Promise<DiscordMessage>; delete(id: string): Promise<unknown> };
 }
 
 const STYLE: Record<string, ButtonStyle> = {
@@ -293,6 +293,17 @@ export class DiscordTransport implements PlatformTransport {
     const channel = this._channel(chatId);
     if (!channel) return [{ kind: 'api', message: `Channel ${chatId} not found` }, null];
     const [e] = await tryC(() => channel.sendTyping(), mapDiscordError);
+    if (e) {
+      this._track(e);
+      return [e, null];
+    }
+    return [null, undefined];
+  }
+
+  async deleteMessage(chatId: ChatId, messageId: ChatId): Promise<Result<void>> {
+    const channel = this._channel(chatId);
+    if (!channel) return [{ kind: 'api', message: `Channel ${chatId} not found` }, null];
+    const [e] = await tryC(() => channel.messages.delete(String(messageId)), mapDiscordError);
     if (e) {
       this._track(e);
       return [e, null];

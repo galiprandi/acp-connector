@@ -611,6 +611,12 @@ export class BridgeBot extends BaseBot {
     }
   }
 
+  protected async _deleteMessage(messageId: string | number): Promise<void> {
+    const chatId = this._currentChannel() as number;
+    if (!chatId || !this.transport.deleteMessage) return;
+    this._must(await this.transport.deleteMessage(chatId, messageId));
+  }
+
   protected _sendTypingTo(chatId: string | number): void {
     if (!this.transport.typing) return;
     void this.transport.typing(chatId).then(([e]) => {

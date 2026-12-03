@@ -42,6 +42,7 @@ export interface TelegramLike {
     sendDocument(p: Record<string, unknown>): Promise<Message>;
     /** Present on the real client; wrapped by the transport to observe poll success. */
     getUpdates?(p: Record<string, unknown>, signal?: AbortSignal): Promise<unknown>;
+    deleteMessage(p: Record<string, unknown>): Promise<unknown>;
   };
   on(kind: string | string[], handler: (ctx: Context) => unknown): unknown;
   catch(handler: (err: unknown, ctx: Context) => unknown): unknown;
@@ -450,8 +451,29 @@ export class TelegramTransport implements PlatformTransport {
   }
 
   async typing(chatId: ChatId): Promise<Result<void>> {
+    // Same retry policy as send/edit: a single 429 or network blip used to
+    // kill one refresh silently (debug-level), and typing is the only
+    // feedback during long silent tool stretches.
+    const [e] = await withRetry(() =>
+      tryC(
+        () => this.bot.api.sendChatAction({ chat_id: chatId, action: 'typing' }),
+        mapTelegramError
+      )
+    );
+    if (e) {
+      this._track(e);
+      return [e, null];
+    }
+    return [null, undefined];
+  }
+
+  async deleteMessage(chatId: ChatId, messageId: ChatId): Promise<Result<void>> {
     const [e] = await tryC(
-      () => this.bot.api.sendChatAction({ chat_id: chatId, action: 'typing' }),
+      () =>
+        this.bot.api.deleteMessage({
+          chat_id: chatId,
+          message_id: Number(messageId),
+        }),
       mapTelegramError
     );
     if (e) {

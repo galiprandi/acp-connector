@@ -530,6 +530,13 @@ export class DiscordBot extends BaseBot {
     }
   }
 
+  protected async _deleteMessage(messageId: string | number): Promise<void> {
+    const channelId = this._currentChannel() as string;
+    if (!channelId || !this.transport.deleteMessage) return;
+    const [e] = await this.transport.deleteMessage(channelId, messageId);
+    if (e) throw new Error(`${e.kind}: ${e.message}`);
+  }
+
   protected _sendTypingTo(channelId: string | number): void {
     if (!this.transport.typing) return;
     void this.transport.typing(channelId).then(([e]) => {

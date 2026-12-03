@@ -1189,6 +1189,22 @@ export abstract class BaseBot implements PlatformBot {
     this.toolCalls = new Map();
     this._startTypingLoop();
     this.planText = '';
+    // Immediate working-draft: user-visible feedback must not depend on
+    // the model emitting text early or on Telegram's typing indicator —
+    // which is cleared by every bot message and invisible in several
+    // client states. During long silent tool stretches (browser jobs,
+    // transcriptions) this draft is the only reliable "still working".
+    // The first content flush edits this same message; if the turn ends
+    // with no content at all the bare placeholder is deleted instead of
+    // rotting in the chat as a false 'still working'.
+    if (this.streaming) {
+      try {
+        const sent = await this._sendNewMessage('⏳');
+        this.currentMessageId = sent.messageId;
+      } catch (err) {
+        log.debug(`working-draft creation failed: ${(err as Error).message}`);
+      }
+    }
 
     const startedAtMs = Date.now();
     if (this.onPrompt) this.onPrompt(text, channelId);
@@ -1270,6 +1286,14 @@ export abstract class BaseBot implements PlatformBot {
     // A permission outliving its turn can never be legitimately answered
     // — the agent already moved on. Resolve it so neither the promise
     // nor the buttons linger.
+    // A bare working-draft means the turn produced nothing — cancelled,
+    // errored or empty before the first chunk. Leaving '⏳' behind would
+    // falsely read as still-working forever, so it is removed; terminal
+    // messages (Stopped/Error) are sent separately either way.
+    if (this.streaming && this.currentMessageId && !this.streamBuffer.trim()) {
+      await this._deleteMessage(this.currentMessageId).catch(() => {});
+      this.currentMessageId = null;
+    }
     this._cancelPendingPermission();
     this._stopTypingLoop();
     this.busy = false;
@@ -1336,6 +1360,9 @@ export abstract class BaseBot implements PlatformBot {
 
   /** Platform-specific typing action for an explicit channel. No-op default. */
   protected _sendTypingTo(_channelId: string | number): void {}
+
+  /** Delete a bot message in the current channel. No-op default (platforms override). */
+  protected async _deleteMessage(_messageId: string | number): Promise<void> {}
 
   // biome-ignore lint/suspicious/noExplicitAny: SDK update types are complex and dynamic
   protected _handleUpdate(update: any): void {

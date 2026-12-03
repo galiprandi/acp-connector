@@ -2,13 +2,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type DiscordLike, DiscordTransport } from '../src/transport/discord';
 
 // Mock discord.js (used by the transport for Events/ChannelType/builders)
+const mockMsgEdit = vi.fn(async () => ({}));
 const mockChannel = {
-  send: vi.fn(async (_content: unknown) => ({ id: '1', edit: vi.fn(async () => ({})) })),
+  send: vi.fn(async (_content: unknown) => ({ id: '1', edit: mockMsgEdit })),
   sendTyping: vi.fn(async () => {}),
   messages: {
+    delete: vi.fn(async () => ({})),
     fetch: vi.fn(async () => ({
       id: '1',
-      edit: vi.fn(async () => ({})),
+      edit: mockMsgEdit,
       react: vi.fn(async () => ({})),
       reactions: {
         cache: { get: vi.fn(() => ({ users: { remove: vi.fn(async () => ({})) } })) },
@@ -136,6 +138,14 @@ const dcMessage = async (_bot: unknown, payload: unknown): Promise<void> => {
   await listener?.(payload);
 };
 
+/** Flush the fire-and-forget queue processing (placeholder draft + prompt dispatch). */
+const flushQueue = async (): Promise<void> => {
+  // Pure microtask pumping — setImmediate/setTimeout are faked in this
+  // file, so timer-based flushing never resolves. Each iteration lets
+  // the fire-and-forget queue chain advance one await hop.
+  for (let i = 0; i < 60; i++) await Promise.resolve();
+};
+
 /** Invoke the transport's registered InteractionCreate listener. */
 const dcInteraction = async (_bot: unknown, payload: unknown): Promise<void> => {
   const calls = mockClient.on.mock.calls.filter((c) => c[0] === 'interactionCreate');
@@ -188,6 +198,7 @@ describe('DiscordBot', () => {
     const { bot, acp } = createBot();
     await bot.start();
     await dcMessage(bot, makeMessage('123', 'hello agent'));
+    await flushQueue();
     expect(acp.prompt).toHaveBeenCalledWith('hello agent');
   });
 
@@ -199,6 +210,7 @@ describe('DiscordBot', () => {
       channel: { id: '123', type: 0, name: 'general', send: mockChannel.send },
       content: 'hola',
     } as unknown as MockMessage);
+    await flushQueue();
     expect(acp.prompt).toHaveBeenCalledWith('[Discord/general] Santi: hola');
   });
 
@@ -210,6 +222,7 @@ describe('DiscordBot', () => {
       channel: { id: '123', type: 1, send: mockChannel.send },
       content: 'hola',
     } as unknown as MockMessage);
+    await flushQueue();
     expect(acp.prompt).toHaveBeenCalledWith('[Discord] Germán: hola');
   });
 
@@ -234,6 +247,7 @@ describe('DiscordBot', () => {
     const { bot, acp } = createBot();
     await bot.start();
     await bot.enqueuePrompt('cron task', '123');
+    await flushQueue();
     expect(acp.prompt).toHaveBeenCalledWith('cron task');
   });
 
@@ -255,9 +269,8 @@ describe('DiscordBot', () => {
     await vi.advanceTimersByTimeAsync(800);
     await vi.runAllTimersAsync();
 
-    expect(mockChannel.send).toHaveBeenCalledWith(
-      expect.objectContaining({ content: expect.stringContaining('Hello world') })
-    );
+    expect(mockChannel.send).toHaveBeenCalledWith(expect.objectContaining({ content: '⏳' }));
+    expect(mockMsgEdit).toHaveBeenCalledWith(expect.stringContaining('Hello world'));
   });
 
   it('handles agent_message (non-chunk)', async () => {
@@ -396,9 +409,7 @@ describe('DiscordBot', () => {
     await vi.advanceTimersByTimeAsync(800);
     await vi.runAllTimersAsync();
 
-    expect(mockChannel.send).toHaveBeenCalledWith(
-      expect.objectContaining({ content: expect.stringContaining('thinking') })
-    );
+    expect(mockMsgEdit).toHaveBeenCalledWith(expect.stringContaining('thinking'));
   });
 
   it('sends stop reason when response is empty', async () => {

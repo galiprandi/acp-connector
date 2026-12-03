@@ -17,6 +17,7 @@ export function createMockTransport() {
     stop: vi.fn(),
     send: vi.fn(async (): Promise<Result<{ messageId: number }>> => [null, { messageId: 1 }]),
     edit: vi.fn(async (): Promise<Result<void>> => [null, undefined]),
+    deleteMessage: vi.fn(async () => [null, undefined] as [null, undefined]),
     react: vi.fn(async (): Promise<Result<void>> => [null, undefined]),
     answerCallback: vi.fn(async (): Promise<Result<void>> => [null, undefined]),
     typing: vi.fn(async (): Promise<Result<void>> => [null, undefined]),
