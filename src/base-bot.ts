@@ -9,10 +9,10 @@ import { type AcpClient, BRIDGE_VERSION } from './acp-client.js';
 import type { AliasDirectory } from './aliases.js';
 import type { PlatformBot, PromptSource } from './bot.js';
 import { identityPrefix, type SenderInfo } from './identity.js';
-import { systemTimezone, tzOffsetMs } from './jobs.js';
+import { type JobManager, systemTimezone, tzOffsetMs } from './jobs.js';
 import { log } from './logger.js';
 import type { MediaHandler } from './media.js';
-import type { TransportHealth } from './transport/types.js';
+import type { InboundCallback, Keyboard, TransportHealth } from './transport/types.js';
 import {
   errorLine,
   filterRows,
@@ -69,6 +69,8 @@ export interface BaseBotOpts {
   timezone?: string;
   /** Optional one-line job summary for /status (JobManager.summary). */
   jobsSummary?: () => string | null;
+  /** JobManager — powers the interactive /jobs drill-down callbacks. */
+  jobs?: JobManager;
   /** Optional one-line A2A summary for /status (peer counts). */
   networkSummary?: () => string | null;
   /** Optional bridge-aggregated transport summary for /status — without it
@@ -164,6 +166,8 @@ export abstract class BaseBot implements PlatformBot {
   /** Last /sessions listing — lets /session <n> resolve numbers to ids. */
   private lastSessionList: { sessions: SessionInfo[]; at: number } | null;
   protected jobsSummary?: () => string | null;
+  /** JobManager for interactive /jobs callbacks. */
+  protected jobs?: JobManager;
   protected networkSummary?: () => string | null;
   protected transportsSummary?: () => string | null;
   /** Outbound event webhooks — null when none are configured. */
@@ -201,6 +205,7 @@ export abstract class BaseBot implements PlatformBot {
     platformName = 'unknown',
     aliases = null,
     timezone,
+    jobs,
     jobsSummary,
     networkSummary,
     transportsSummary,
@@ -243,6 +248,7 @@ export abstract class BaseBot implements PlatformBot {
     this.lastUserChannelId = null;
     this.lastSessionList = null;
     this.jobsSummary = jobsSummary;
+    this.jobs = jobs;
     this.networkSummary = networkSummary;
     this.transportsSummary = transportsSummary;
     this.lastError = null;
@@ -264,9 +270,17 @@ export abstract class BaseBot implements PlatformBot {
    * continuations are threaded as replies to the first chunk when the
    * platform supports it.
    */
-  async sendMessage(chatId: number | string, text: string): Promise<void> {
+  async sendMessage(
+    chatId: number | string,
+    text: string,
+    keyboard?: import('./transport/types.js').Keyboard
+  ): Promise<void> {
     if (!this.ownsChat(chatId)) {
       log.warn(`dropping sendMessage to foreign chat ${this._maskId(chatId)} — not in allowlist`);
+      return;
+    }
+    if (keyboard && this._supportsButtons()) {
+      await this._sendButtons(chatId, text, keyboard);
       return;
     }
     const chunks = this._chunkText(text);
@@ -308,6 +322,51 @@ export abstract class BaseBot implements PlatformBot {
     text: string,
     replyToId?: number | string
   ): Promise<{ messageId?: number | string } | undefined>;
+
+  // ---------------------------------------------------------- interactive UI
+
+  /**
+   * True when the platform renders inline keyboards — drives the ≤ 6
+   * interactive representation rule across /config and /jobs. Platforms
+   * override; the base default is the text fallback.
+   */
+  protected _supportsButtons(): boolean {
+    return false;
+  }
+
+  /** Public probe for bridge wiring (JobManager buttons flag). */
+  get uiButtons(): boolean {
+    return this._supportsButtons();
+  }
+
+  /**
+   * Send one message with an inline keyboard. Base fallback drops the
+   * keyboard and sends plain text — platforms with buttons override.
+   */
+  protected async _sendButtons(
+    channelId: number | string,
+    text: string,
+    _keyboard?: Keyboard
+  ): Promise<{ messageId?: number | string } | undefined> {
+    await this.sendMessage(channelId, text);
+    return undefined;
+  }
+
+  /**
+   * Edit a message in place, optionally replacing its keyboard — the
+   * drill-down navigation primitive. Base fallback sends a new message.
+   */
+  protected async _editButtons(
+    channelId: number | string,
+    _messageId: number | string,
+    text: string,
+    _keyboard?: Keyboard
+  ): Promise<void> {
+    await this.sendMessage(channelId, text);
+  }
+
+  /** Toast/ack for a callback tap — platforms override, base is a noop. */
+  protected async _answerCallback(_callbackId: string, _text?: string): Promise<void> {}
 
   protected abstract _sendNewMessage(text: string): Promise<{ messageId: number | string }>;
   protected abstract _editMessage(messageId: number | string, text: string): Promise<void>;
@@ -904,21 +963,8 @@ export abstract class BaseBot implements PlatformBot {
     const value = rest.join(' ').trim();
 
     if (!configId) {
-      const lines = options.map((o) => {
-        const icon = optionIcon(o.id, (o as { category?: string }).category);
-        return `${icon} \`${o.id}\` · ${this._configDisplayValue(o)}`;
-      });
-      await this.sendMessage(
-        channelId,
-        [
-          '⚙️ Config',
-          '',
-          ...lines,
-          '',
-          footerLine('values', '/config model'),
-          footerLine('set', '/config model 2'),
-        ].join('\n')
-      );
+      const menu = this._renderConfigMenu(options);
+      await this._sendButtons(channelId, menu.text, menu.keyboard);
       return true;
     }
 
@@ -931,7 +977,7 @@ export abstract class BaseBot implements PlatformBot {
     const icon = optionIcon(option.id, (option as { category?: string }).category);
 
     if (!value) {
-      await this.sendMessage(channelId, this._renderConfigPicker(option, icon));
+      await this._sendConfigPicker(channelId, option, icon);
       return true;
     }
 
@@ -988,8 +1034,7 @@ export abstract class BaseBot implements PlatformBot {
           // A single match applies directly, no listing (operator decision).
           chosen = matches[0];
         } else {
-          this._cacheConfigList(configId, matches);
-          await this.sendMessage(channelId, this._renderConfigPicker(option, icon, matches, value));
+          await this._sendConfigPicker(channelId, option, icon, matches, value);
           return true;
         }
       }
@@ -1010,6 +1055,232 @@ export abstract class BaseBot implements PlatformBot {
   /** `/config <id>` in footer-ready form, backticked when it has underscores. */
   private _configCmd(id: string): string {
     return `/config ${id.includes('_') ? `\`${id}\`` : id}`;
+  }
+
+  /**
+   * Config menu render. Interactive drill-down (one button per option,
+   * labels carry the current value) when the platform supports buttons
+   * and the menu fits the ≤ 6 rule; otherwise the text fallback.
+   */
+  private _renderConfigMenu(options: SessionConfigOption[]): { text: string; keyboard?: Keyboard } {
+    if (this._supportsButtons() && options.length <= 6) {
+      const keyboard: Keyboard = options.map((o) => [
+        {
+          text: `${optionIcon(o.id, (o as { category?: string }).category)} ${o.name} · ${this._configDisplayValue(o)}`,
+          callback_data: `ui:cm:${o.id}`,
+        },
+      ]);
+      return { text: '⚙️ Config · tap to edit', keyboard };
+    }
+    const lines = options.map((o) => {
+      const icon = optionIcon(o.id, (o as { category?: string }).category);
+      return `${icon} \`${o.id}\` · ${this._configDisplayValue(o)}`;
+    });
+    return {
+      text: [
+        '⚙️ Config',
+        '',
+        ...lines,
+        '',
+        footerLine('values', '/config model'),
+        footerLine('set', '/config model 2'),
+      ].join('\n'),
+    };
+  }
+
+  /**
+   * Send a config picker, interactive when the shown rows fit the ≤ 6
+   * rule (one button per row, ✓ trailing on the current value, ◀ Back
+   * to the menu). Anything larger renders the numbered text list.
+   */
+  private async _sendConfigPicker(
+    channelId: number | string,
+    option: SessionConfigOption,
+    icon: string,
+    rows?: PickerRow[],
+    filter?: string
+  ): Promise<void> {
+    const all = rows ?? this._configRows(option);
+    // Numbers always resolve against the exact rows shown — cache them
+    // whichever representation renders.
+    this._cacheConfigList(option.id, all);
+    if (this._supportsButtons() && option.type !== 'boolean' && all.length <= 6) {
+      await this._sendButtons(channelId, ...this._pickerButtonArgs(option, icon, all));
+      return;
+    }
+    await this.sendMessage(channelId, this._renderConfigPicker(option, icon, rows, filter));
+  }
+
+  /** Interactive picker as a [text, keyboard] pair — shared by send and edit paths. */
+  private _pickerButtonArgs(
+    option: SessionConfigOption,
+    icon: string,
+    rows: PickerRow[]
+  ): [string, Keyboard] {
+    const keyboard: Keyboard = rows.map((r, i) => [
+      {
+        text: `${r.name}${r.value === String(option.currentValue ?? '') ? ' ✓' : ''}`,
+        callback_data: `ui:cs:${option.id}:${i + 1}`,
+      },
+    ]);
+    keyboard.push([{ text: '◀ Back', callback_data: 'ui:cb' }]);
+    return [`${icon} ${option.name} · tap to select`, keyboard];
+  }
+
+  // -------------------------------------------------------- ui callbacks
+
+  /**
+   * Interactive-layer callback router. `ui:` namespaced actions:
+   *   ui:cb           config back to menu
+   *   ui:cm:<id>      config drill into option
+   *   ui:cs:<id>:<n>  config set by index into the cached list
+   *   ui:jb           jobs back to list
+   *   ui:jo:<id>      job open detail
+   *   ui:jr:<id>      job run now
+   *   ui:jt:<id>      job toggle pause/resume
+   *   ui:jd:<id>      job delete (first tap — confirm)
+   *   ui:jc:<id>      job delete confirm
+   * Returns false for anything outside the namespace. Caller (platform
+   * bot) handles operator authorization before delegating.
+   */
+  protected async _handleUiCallback(cb: InboundCallback): Promise<boolean> {
+    const data = cb.data ?? '';
+    if (!data.startsWith('ui:')) return false;
+    const chatId = cb.chatId;
+    const messageId = cb.messageId;
+    if (chatId === undefined || messageId === undefined) return true;
+    const [, ns, a1, a2] = data.split(':');
+
+    if (ns === 'cb' || ns === 'cm' || ns === 'cs') {
+      await this._configUiCallback(ns, a1, a2, chatId, messageId, cb.id);
+      return true;
+    }
+    if (ns.startsWith('j')) {
+      await this._jobsUiCallback(ns, a1, chatId, messageId, cb.id);
+      return true;
+    }
+    return true;
+  }
+
+  private async _configUiCallback(
+    ns: string,
+    a1: string,
+    a2: string,
+    chatId: number | string,
+    messageId: number | string,
+    callbackId: string
+  ): Promise<void> {
+    const realOptions = this.acp.configOptions ?? [];
+    const syntheticMode = this._modeAsConfigOption();
+    const options = [...realOptions, ...(syntheticMode ? [syntheticMode] : [])];
+
+    if (ns === 'cb') {
+      const menu = this._renderConfigMenu(options);
+      await this._editButtons(chatId, messageId, menu.text, menu.keyboard);
+      return;
+    }
+
+    const option = options.find((o) => o.id === a1);
+    if (!option) {
+      await this._answerCallback(callbackId, '⌛ Stale menu · run /config again');
+      return;
+    }
+    const icon = optionIcon(option.id, (option as { category?: string }).category);
+
+    if (ns === 'cm') {
+      const rows = this._configRows(option);
+      if (this._supportsButtons() && option.type !== 'boolean' && rows.length <= 6) {
+        this._cacheConfigList(option.id, rows);
+        const [text, keyboard] = this._pickerButtonArgs(option, icon, rows);
+        await this._editButtons(chatId, messageId, text, keyboard);
+      } else {
+        // > 6 values: the picker is a numbered text list — send it as a
+        // new message so the compact menu stays put.
+        await this.sendMessage(chatId, this._renderConfigPicker(option, icon));
+      }
+      return;
+    }
+
+    // ui:cs — set by index into the cached list for this option
+    const idx = Number.parseInt(a2, 10);
+    const cached = this.lastConfigList.get(option.id);
+    const fresh =
+      cached && Date.now() - cached.at < BaseBot.CONFIG_LIST_TTL_MS ? cached.rows : null;
+    const hit = fresh?.[idx - 1];
+    if (!hit) {
+      await this._answerCallback(
+        callbackId,
+        `⌛ List expired · run ${this._configCmd(option.id)} again`
+      );
+      return;
+    }
+    try {
+      if (option === syntheticMode) {
+        await this.acp.setSessionMode(hit.value);
+      } else {
+        await this.acp.setConfigOption(option.id, hit.value);
+      }
+      await this._editButtons(chatId, messageId, `${icon} ${option.id} → ${hit.name}`);
+      log.info(`⚙️ config ${option.id} set to: ${hit.value}`);
+    } catch (err) {
+      await this._editButtons(
+        chatId,
+        messageId,
+        errorLine(`Failed to set ${option.id}`, (err as Error).message.slice(0, 80))
+      );
+    }
+  }
+
+  private async _jobsUiCallback(
+    ns: string,
+    jobId: string,
+    chatId: number | string,
+    messageId: number | string,
+    callbackId: string
+  ): Promise<void> {
+    const jobs = this.jobs;
+    if (!jobs) {
+      await this._answerCallback(callbackId, 'Jobs unavailable');
+      return;
+    }
+    if (ns === 'jb') {
+      const r = jobs.renderList();
+      await this._editButtons(chatId, messageId, r.text, r.keyboard);
+      return;
+    }
+    const job = jobs.get(jobId);
+    if (!job) {
+      await this._answerCallback(callbackId, '⌛ Job no longer exists');
+      return;
+    }
+    if (ns === 'jo') {
+      const r = jobs.renderDetail(job);
+      await this._editButtons(chatId, messageId, r.text, r.keyboard);
+      return;
+    }
+    if (ns === 'jr') {
+      jobs.run(job.id);
+      await this._answerCallback(callbackId, `⚡ ${job.name ?? job.id} · running`);
+      const r = jobs.renderDetail(job);
+      await this._editButtons(chatId, messageId, r.text, r.keyboard);
+      return;
+    }
+    if (ns === 'jt') {
+      jobs.toggle(job.id);
+      const r = jobs.renderDetail(job);
+      await this._editButtons(chatId, messageId, r.text, r.keyboard);
+      return;
+    }
+    if (ns === 'jd') {
+      const r = jobs.renderDetail(job, true);
+      await this._editButtons(chatId, messageId, r.text, r.keyboard);
+      return;
+    }
+    if (ns === 'jc') {
+      const label = job.name ?? job.id;
+      jobs.remove(job.id);
+      await this._editButtons(chatId, messageId, `🗑 ${label} · deleted`);
+    }
   }
 
   private _renderConfigPicker(

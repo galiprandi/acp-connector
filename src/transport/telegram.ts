@@ -163,6 +163,7 @@ export interface TelegramTransportOpts {
 
 export class TelegramTransport implements PlatformTransport {
   readonly platform = 'telegram';
+  readonly capabilities = { buttons: true };
   private lastError: TransportHealth['lastError'];
   private started = false;
 

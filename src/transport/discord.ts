@@ -144,6 +144,7 @@ export function normalizeDiscordInteraction(interaction: {
  */
 export class DiscordTransport implements PlatformTransport {
   readonly platform = 'discord';
+  readonly capabilities = { buttons: true };
   private lastError: TransportHealth['lastError'];
   private started = false;
 
@@ -247,13 +248,19 @@ export class DiscordTransport implements PlatformTransport {
     return [null, { messageId: msg.id }];
   }
 
-  async edit(chatId: ChatId, messageId: ChatId, text: string): Promise<Result<void>> {
+  async edit(
+    chatId: ChatId,
+    messageId: ChatId,
+    text: string,
+    opts?: SendOpts
+  ): Promise<Result<void>> {
     const channel = this._channel(chatId);
     if (!channel) return [{ kind: 'api', message: `Channel ${chatId} not found` }, null];
     const [e] = await withRetry(() =>
       tryC(async () => {
         const msg = await channel.messages.fetch(String(messageId));
-        await msg.edit(text);
+        // biome-ignore lint/suspicious/noExplicitAny: discord.js edit payload typing
+        await msg.edit({ content: text, ...this._components(opts) } as any);
       }, mapDiscordError)
     );
     if (e) {

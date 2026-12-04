@@ -9,6 +9,7 @@ type MockFn = ReturnType<typeof vi.fn>;
 // resolves Results instead of throwing (the transport contract).
 const mockT = {
   platform: 'telegram',
+  capabilities: { buttons: false },
   handlers: null as TransportEventHandlers | null,
   start: vi.fn(async (h: TransportEventHandlers) => {
     mockT.handlers = h;
@@ -153,6 +154,7 @@ describe('BridgeBot', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.useFakeTimers();
+    mockT.capabilities.buttons = false;
   });
 
   afterEach(() => {
@@ -2743,5 +2745,200 @@ describe('BridgeBot native drafts', () => {
     await onMessage({ chat: { id: 123 }, text: 'hi' });
     await vi.advanceTimersByTimeAsync(1000);
     expect(mockT.sendDraft).not.toHaveBeenCalled();
+  });
+});
+
+describe('interactive UI (buttons)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.useFakeTimers();
+    mockT.capabilities.buttons = true;
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    mockT.capabilities.buttons = false;
+  });
+
+  const tap = (data: string, messageId = 42) =>
+    onCallback({
+      id: `cb-${data}`,
+      message: { chat: { id: 123, type: 'private' }, message_id: messageId },
+      data,
+      from: { id: 99123 },
+    });
+
+  it('/config renders a compact drill-down menu with current values', async () => {
+    const { bot } = createBot();
+    await bot.start();
+    await onMessage({ chat: { id: 123 }, text: '/config' });
+    const call = mockT.send.mock.calls.find((c) => c[1] === '⚙️ Config · tap to edit');
+    expect(call).toBeDefined();
+    const keyboard = call[2].keyboard as Array<Array<{ text: string; callback_data: string }>>;
+    const callbacks = keyboard.flat().map((b) => b.callback_data);
+    expect(callbacks).toContain('ui:cm:model');
+    expect(callbacks).toContain('ui:cm:mode');
+    const labels = keyboard.flat().map((b) => b.text);
+    expect(labels.some((l) => l.includes('🧠') && l.includes('Model A'))).toBe(true);
+    expect(labels.some((l) => l.includes('🧭') && l.includes('Default'))).toBe(true);
+  });
+
+  it('/config mode renders picker buttons with ✓ on the current and a Back row', async () => {
+    const { bot } = createBot();
+    await bot.start();
+    await onMessage({ chat: { id: 123 }, text: '/config mode' });
+    const call = mockT.send.mock.calls.find((c) => c[1] === '🧭 Mode · tap to select');
+    expect(call).toBeDefined();
+    const keyboard = call[2].keyboard as Array<Array<{ text: string; callback_data: string }>>;
+    const flat = keyboard.flat();
+    expect(flat[0]).toMatchObject({ text: 'Default ✓', callback_data: 'ui:cs:mode:1' });
+    expect(flat[1]).toMatchObject({ text: 'Bypass', callback_data: 'ui:cs:mode:2' });
+    expect(flat.at(-1)).toMatchObject({ text: '◀ Back', callback_data: 'ui:cb' });
+  });
+
+  it('tapping a picker value sets it and edits the message to the confirmation', async () => {
+    const { bot, acp } = createBot();
+    await bot.start();
+    await onMessage({ chat: { id: 123 }, text: '/config mode' }); // caches rows
+    await tap('ui:cs:mode:2');
+    expect(acp.setSessionMode).toHaveBeenCalledWith('bypass');
+    expect(mockT.edit).toHaveBeenCalledWith(
+      123,
+      42,
+      '🧭 mode → Bypass',
+      expect.objectContaining({ parseMode: 'Markdown' })
+    );
+  });
+
+  it('tapping a config menu entry drills into the picker in place', async () => {
+    const { bot } = createBot();
+    await bot.start();
+    await onMessage({ chat: { id: 123 }, text: '/config' });
+    await tap('ui:cm:model');
+    const call = mockT.edit.mock.calls.find((c) => c[2] === '🧠 Model · tap to select');
+    expect(call).toBeDefined();
+    const keyboard = call[3].keyboard as Array<Array<{ text: string; callback_data: string }>>;
+    expect(keyboard.flat().map((b) => b.callback_data)).toContain('ui:cs:model:1');
+  });
+
+  it('tapping a config menu entry with many values sends the text list as a new message', async () => {
+    const { bot, acp } = createBot();
+    // grow the model option beyond the ≤ 6 interactive rule
+    const model = (acp.configOptions ?? []).find((o) => o.id === 'model');
+    if (model) {
+      model.options = Array.from({ length: 8 }, (_, i) => ({
+        value: `m${i}`,
+        name: `Model ${i}`,
+      }));
+    }
+    await bot.start();
+    await onMessage({ chat: { id: 123 }, text: '/config' });
+    await tap('ui:cm:model');
+    expect(mockT.edit).not.toHaveBeenCalledWith(
+      123,
+      42,
+      '🧠 Model · tap to select',
+      expect.anything()
+    );
+    const listCall = mockT.send.mock.calls.find(
+      (c) => typeof c[1] === 'string' && c[1].startsWith('🧠 Model (8)')
+    );
+    expect(listCall).toBeDefined();
+  });
+
+  it('stale picker taps answer with an expired toast and do not set anything', async () => {
+    const { bot, acp } = createBot();
+    await bot.start();
+    await tap('ui:cs:mode:2'); // no list cached
+    expect(acp.setSessionMode).not.toHaveBeenCalled();
+    expect(mockT.answerCallback).toHaveBeenCalledWith(
+      'cb-ui:cs:mode:2',
+      expect.stringContaining('expired'),
+      undefined
+    );
+  });
+
+  it('unauthorized users in groups cannot tap ui buttons', async () => {
+    const { bot, acp } = createBot();
+    await bot.start();
+    await onMessage({ chat: { id: 123 }, text: '/config mode' });
+    await onCallback({
+      id: 'cb-stranger',
+      message: { chat: { id: 123, type: 'group' }, message_id: 42 },
+      data: 'ui:cs:mode:2',
+      from: { id: 555 }, // not in allowedUserIds
+    });
+    expect(acp.setSessionMode).not.toHaveBeenCalled();
+    expect(mockT.answerCallback).toHaveBeenCalledWith('cb-stranger', '⛔ Not authorized', true);
+  });
+
+  it('jobs drill-down: open detail, toggle, two-tap delete', async () => {
+    const job = {
+      id: 'abc123',
+      name: 'backup',
+      prompt: 'dump postgres',
+      trigger: { kind: 'manual' },
+      enabled: true,
+      managed: 'operator',
+      createdAt: new Date().toISOString(),
+    };
+    const jobsStub = {
+      get: vi.fn((id: string) => (id === 'abc123' ? job : undefined)),
+      run: vi.fn(),
+      toggle: vi.fn(() => false),
+      remove: vi.fn(),
+      renderList: vi.fn(() => ({
+        text: '⏰ Jobs · tap to manage',
+        keyboard: [[{ text: 'backup · manual', callback_data: 'ui:jo:abc123' }]],
+      })),
+      renderDetail: vi.fn((j: typeof job, confirm = false) => ({
+        text: `⏰ ${j.name}\n⚙️ manual`,
+        keyboard: confirm
+          ? [[{ text: '🗑 Confirm delete', callback_data: 'ui:jc:abc123' }]]
+          : [[{ text: '⚡ Run now', callback_data: 'ui:jr:abc123' }]],
+      })),
+    };
+    const { bot } = createBot({ jobs: jobsStub as never });
+    await bot.start();
+
+    await tap('ui:jo:abc123');
+    expect(jobsStub.renderDetail).toHaveBeenCalledWith(job);
+    expect(mockT.edit).toHaveBeenCalledWith(123, 42, '⏰ backup\n⚙️ manual', expect.anything());
+
+    await tap('ui:jt:abc123');
+    expect(jobsStub.toggle).toHaveBeenCalledWith('abc123');
+
+    // delete is two-tap: first tap renders the confirm row, never removes
+    await tap('ui:jd:abc123');
+    expect(jobsStub.remove).not.toHaveBeenCalled();
+    expect(jobsStub.renderDetail).toHaveBeenCalledWith(job, true);
+
+    await tap('ui:jc:abc123');
+    expect(jobsStub.remove).toHaveBeenCalledWith('abc123');
+    expect(mockT.edit).toHaveBeenCalledWith(123, 42, '🗑 backup · deleted', expect.anything());
+  });
+
+  it('jobs back tap re-renders the list menu in place', async () => {
+    const jobsStub = {
+      get: vi.fn(),
+      run: vi.fn(),
+      toggle: vi.fn(),
+      remove: vi.fn(),
+      renderList: vi.fn(() => ({
+        text: '⏰ Jobs · tap to manage',
+        keyboard: [[{ text: 'backup · manual', callback_data: 'ui:jo:abc123' }]],
+      })),
+      renderDetail: vi.fn(),
+    };
+    const { bot } = createBot({ jobs: jobsStub as never });
+    await bot.start();
+    await tap('ui:jb');
+    expect(jobsStub.renderList).toHaveBeenCalled();
+    expect(mockT.edit).toHaveBeenCalledWith(
+      123,
+      42,
+      '⏰ Jobs · tap to manage',
+      expect.objectContaining({ keyboard: expect.anything() })
+    );
   });
 });

@@ -109,6 +109,9 @@ export async function run(): Promise<void> {
     store,
     allowedChatIds: jobAllowedIds,
     timezone: config.timezone,
+    // Interactive drill-downs render when a buttons-capable platform exists
+    // (loopback-only deployments keep the text fallback).
+    buttons: Boolean(tg ?? dc),
     canDeliver: () => !!acp?.session && jobAllowedIds.length > 0,
     enqueue: (text, chatId, source, platform) => {
       for (const bot of routeBots(bots, chatId, platform)) {
@@ -122,10 +125,10 @@ export async function run(): Promise<void> {
           });
       }
     },
-    sendMessage: async (chatId, text) => {
+    sendMessage: async (chatId, text, keyboard) => {
       for (const bot of routeBots(bots, chatId)) {
         try {
-          await bot.sendMessage(chatId, text);
+          await bot.sendMessage(chatId, text, keyboard);
         } catch (err) {
           log.warn(
             `sendMessage via ${bot.platform ?? 'unknown'} failed: ${(err as Error).message}`
@@ -319,6 +322,7 @@ export async function run(): Promise<void> {
       logPreviewLength: config.logPreviewLength,
       aliases: aliasDir,
       timezone: config.timezone,
+      jobs: jobManager,
       jobsSummary,
       networkSummary,
       transportsSummary,
@@ -348,6 +352,7 @@ export async function run(): Promise<void> {
       logPreviewLength: config.logPreviewLength,
       aliases: aliasDir,
       timezone: config.timezone,
+      jobs: jobManager,
       jobsSummary,
       networkSummary,
       transportsSummary,

@@ -37,7 +37,11 @@ export interface PlatformBot {
     onComplete?: (response: string, error?: string) => void,
     source?: PromptSource
   ): Promise<void>;
-  sendMessage(chatId: number | string, text: string): Promise<void>;
+  sendMessage(
+    chatId: number | string,
+    text: string,
+    keyboard?: import('./transport/types.js').Keyboard
+  ): Promise<void>;
   /** Send a local file — used by the acp-tools send_file tool. */
   sendFile?(chatId: number | string, filePath: string, caption?: string): Promise<void>;
   /** Chat the agent is currently talking to (busy prompt, else last user chat). */
@@ -91,6 +95,7 @@ interface BridgeBotOpts {
   onPrompt?: ((text: string, chatId: number | string) => void) | null;
   aliases?: AliasDirectory | null;
   timezone?: string;
+  jobs?: import('./jobs.js').JobManager;
   jobsSummary?: () => string | null;
   networkSummary?: () => string | null;
   transportsSummary?: () => string | null;
@@ -135,6 +140,7 @@ export class BridgeBot extends BaseBot {
     onPrompt = null,
     aliases = null,
     timezone,
+    jobs,
     jobsSummary,
     networkSummary,
     transportsSummary,
@@ -158,6 +164,7 @@ export class BridgeBot extends BaseBot {
       platformName: 'telegram',
       aliases,
       timezone,
+      jobs,
       jobsSummary,
       networkSummary,
       transportsSummary,
@@ -578,10 +585,18 @@ export class BridgeBot extends BaseBot {
     if (!chatId || !this._isAllowed(chatId)) return;
 
     const data = cb.data || '';
-    const sensitive = data === 'reconnect' || data.startsWith('perm_');
+    const sensitive = data === 'reconnect' || data.startsWith('perm_') || data.startsWith('ui:');
     if (sensitive && !this._isOperatorCallback(cb)) {
       this._answer(cb.id, '⛔ Not authorized', true);
       log.warn(`Rejected ${data.split('_')[0]} callback from user ${cb.fromId} in chat ${chatId}`);
+      return;
+    }
+    if (data.startsWith('ui:')) {
+      // Delegate first: rare toast answers (expired lists) fire inside the
+      // handler and win; the empty ack below is the common-case no-op for
+      // Telegram (a second answer is ignored) that clears the spinner.
+      await this._handleUiCallback(cb);
+      this._answer(cb.id);
       return;
     }
     if (data === 'reconnect') {
@@ -716,6 +731,51 @@ export class BridgeBot extends BaseBot {
         isImage: TG_IMAGE_EXTS.has(ext),
       })
     );
+  }
+
+  protected _supportsButtons(): boolean {
+    return this.transport.capabilities?.buttons === true;
+  }
+
+  protected async _sendButtons(
+    channelId: number | string,
+    text: string,
+    keyboard?: import('./transport/types.js').Keyboard
+  ): Promise<{ messageId?: number | string } | undefined> {
+    const opts = { parseMode: 'Markdown', ...(keyboard ? { keyboard } : {}) };
+    const [e, r] = await this.transport.send(channelId, text, opts);
+    if (!e) return { messageId: r.messageId };
+    if (e.kind === 'api' && isParseError(e.message)) {
+      const r2 = await this.transport.send(channelId, text, keyboard ? { keyboard } : undefined);
+      return { messageId: this._must(r2).messageId };
+    }
+    throw new Error(`${e.kind}: ${e.message}`);
+  }
+
+  protected async _editButtons(
+    channelId: number | string,
+    messageId: number | string,
+    text: string,
+    keyboard?: import('./transport/types.js').Keyboard
+  ): Promise<void> {
+    const [e] = await this.transport.edit(channelId, messageId, text, {
+      parseMode: 'Markdown',
+      ...(keyboard ? { keyboard } : {}),
+    });
+    if (e) {
+      // Plain retry covers markdown breakage in job names/prompts.
+      const [e2] = await this.transport.edit(
+        channelId,
+        messageId,
+        text,
+        keyboard ? { keyboard } : undefined
+      );
+      if (e2) log.warn(`editButtons failed: ${e2.message}`);
+    }
+  }
+
+  protected async _answerCallback(callbackId: string, text?: string): Promise<void> {
+    this._answer(callbackId, text);
   }
 
   protected async _sendPlatformMessage(

@@ -30,7 +30,7 @@ const sendMessage = async (chatId: number | string, text: string) => {
   messages.push({ chatId, text });
 };
 
-function makeManager(opts: { timezone?: string } = {}): JobManager {
+function makeManager(opts: { timezone?: string; buttons?: boolean } = {}): JobManager {
   return new JobManager({
     store,
     allowedChatIds: [12345],
@@ -39,6 +39,7 @@ function makeManager(opts: { timezone?: string } = {}): JobManager {
     timezone: opts.timezone,
     canDeliver: () => canDeliverFlag,
     now: () => nowMs,
+    buttons: opts.buttons,
   });
 }
 
@@ -574,5 +575,74 @@ describe('/jobs command', () => {
     expect(await m.handleCommand('/jobsfoo', 1)).toBe(false);
     expect(await m.handleCommand('/status', 1)).toBe(false);
     expect(await m.handleCommand('hello', 1)).toBe(false);
+  });
+});
+
+describe('jobs interactive rendering (buttons)', () => {
+  it('renders a compact menu with drill-down callbacks when ≤ 6 jobs', async () => {
+    const m = makeManager({ buttons: true });
+    m.create({ prompt: 'x', trigger: { kind: 'cron', expr: '0 3 * * *' }, name: 'backup' });
+    m.create({ prompt: 'y', trigger: { kind: 'manual' }, name: 'deploy' });
+    const r = m.renderList();
+    expect(r.text).toBe('⏰ Jobs · tap to manage');
+    const flat = r.keyboard?.flat() ?? [];
+    expect(flat).toHaveLength(2);
+    expect(flat[0]?.text).toBe('backup · daily 03:00');
+    expect(flat[0]?.callback_data).toMatch(/^ui:jo:/);
+    expect(flat[1]?.text).toBe('deploy · manual');
+  });
+
+  it('falls back to the numbered text list when > 6 jobs', async () => {
+    const m = makeManager({ buttons: true });
+    for (let i = 0; i < 7; i++) {
+      m.create({ prompt: `p${i}`, trigger: { kind: 'manual' }, name: `j${i}` });
+    }
+    const r = m.renderList();
+    expect(r.text).toContain('⏰ Jobs (7)');
+    expect(r.text).toContain('7. 👤 j6 · manual');
+    expect(r.keyboard).toBeUndefined();
+  });
+
+  it('paused jobs carry the ⏸ marker in their button label', async () => {
+    const m = makeManager({ buttons: true });
+    const j = m.create({ prompt: 'x', trigger: { kind: 'manual' }, name: 'night' });
+    m.toggle(j.id);
+    const r = m.renderList();
+    expect(r.keyboard?.flat()[0]?.text).toContain('⏸');
+  });
+
+  it('detail renders action buttons and two-tap delete confirm', async () => {
+    const m = makeManager({ buttons: true });
+    const j = m.create({ prompt: 'dump postgres', trigger: { kind: 'manual' }, name: 'backup' });
+    const r = m.renderDetail(j);
+    expect(r.text).not.toContain('_run:_'); // buttons replace the footer
+    const rows = r.keyboard ?? [];
+    const flat = rows.flat();
+    expect(flat.find((b) => b.text === '⚡ Run now')?.callback_data).toBe(`ui:jr:${j.id}`);
+    expect(flat.find((b) => b.text === '⏸️ Pause')?.callback_data).toBe(`ui:jt:${j.id}`);
+    expect(flat.find((b) => b.text === '🗑 Delete')?.callback_data).toBe(`ui:jd:${j.id}`);
+    expect(flat.find((b) => b.text === '◀ Back')?.callback_data).toBe('ui:jb');
+
+    const confirm = m.renderDetail(j, true);
+    const cflat = confirm.keyboard?.flat() ?? [];
+    expect(cflat.find((b) => b.text === '🗑 Confirm delete')?.callback_data).toBe(`ui:jc:${j.id}`);
+    expect(cflat.find((b) => b.text === '⚡ Run now')).toBeUndefined();
+  });
+
+  it('paused detail offers Resume instead of Pause', async () => {
+    const m = makeManager({ buttons: true });
+    const j = m.create({ prompt: 'x', trigger: { kind: 'manual' }, name: 'j' });
+    m.toggle(j.id);
+    const r = m.renderDetail(m.get(j.id) as never);
+    expect(r.keyboard?.flat().find((b) => b.text === '▶️ Resume')).toBeDefined();
+    expect(r.keyboard?.flat().find((b) => b.text === '⏸️ Pause')).toBeUndefined();
+  });
+
+  it('without buttons the detail keeps the text footer and no keyboard', async () => {
+    const m = makeManager({ buttons: false });
+    const j = m.create({ prompt: 'x', trigger: { kind: 'manual' }, name: 'backup' });
+    const r = m.renderDetail(j);
+    expect(r.keyboard).toBeUndefined();
+    expect(r.text).toContain('_run:_ /jobs run backup');
   });
 });

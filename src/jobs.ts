@@ -2,6 +2,7 @@ import * as chrono from 'chrono-node';
 import cron, { type ScheduledTask } from 'node-cron';
 import { log } from './logger.js';
 import type { StateStore } from './state.js';
+import type { Keyboard } from './transport/types.js';
 
 /**
  * Unified scheduled-work model. One job = a prompt + a trigger:
@@ -60,7 +61,7 @@ type EnqueueFn = (
   source: 'job' | 'agent-job',
   platform?: string
 ) => void;
-type SendFn = (chatId: number | string, text: string) => Promise<void>;
+type SendFn = (chatId: number | string, text: string, keyboard?: Keyboard) => Promise<void>;
 
 export interface JobManagerOptions {
   store: StateStore;
@@ -72,6 +73,8 @@ export interface JobManagerOptions {
   timezone?: string;
   /** True when a prompt can be enqueued right now (agent session up). */
   canDeliver?: () => boolean;
+  /** Render interactive button UIs (drill-down menus) instead of text lists. */
+  buttons?: boolean;
   /** Injectable clock for tests. */
   now?: () => number;
 }
@@ -451,6 +454,7 @@ export class JobManager {
   private timezone?: string;
   private canDeliver: () => boolean;
   private now: () => number;
+  private readonly buttons: boolean;
   /** Optional event hook — the bridge wires webhook fan-out here. */
   onEvent: ((event: string, data: Record<string, unknown>) => void) | null = null;
 
@@ -462,6 +466,7 @@ export class JobManager {
     timezone,
     canDeliver,
     now,
+    buttons,
   }: JobManagerOptions) {
     this.store = store;
     this.allowedChatIds = allowedChatIds;
@@ -470,6 +475,7 @@ export class JobManager {
     this.timezone = timezone;
     this.canDeliver = canDeliver ?? (() => true);
     this.now = now ?? Date.now;
+    this.buttons = buttons ?? false;
     this.jobs = this._load();
   }
 
@@ -892,12 +898,26 @@ export class JobManager {
     return cronToHuman(job.trigger.expr) ?? `\`${job.trigger.expr}\``;
   }
 
-  private async _cmdList(chatId: number | string): Promise<boolean> {
+  /**
+   * Render the jobs list. Interactive form (buttons, drill-down) when the
+   * deployment supports buttons AND the list fits the ≤ 6 rule — anything
+   * larger falls back to the numbered text list (spec: the representation
+   * depends exclusively on the number of options shown).
+   */
+  renderList(): { text: string; keyboard?: Keyboard } {
     const jobs = this.list();
     this.lastList = { jobs, at: this.now() };
     if (jobs.length === 0) {
-      await this.sendMessage(chatId, '⏰ No jobs · /jobs add in 20m check the oven');
-      return true;
+      return { text: '⏰ No jobs · /jobs add in 20m check the oven' };
+    }
+    if (this.buttons && jobs.length <= 6) {
+      const keyboard: Keyboard = jobs.map((j) => [
+        {
+          text: `${j.name ?? j.id} · ${this._scheduleLabel(j)}${j.enabled ? '' : ' ⏸'}`,
+          callback_data: `ui:jo:${j.id}`,
+        },
+      ]);
+      return { text: '⏰ Jobs · tap to manage', keyboard };
     }
     const lines = jobs.map((j, i) => {
       const owner = j.managed === 'agent' ? '🤖' : '👤';
@@ -905,17 +925,70 @@ export class JobManager {
       const paused = j.enabled ? '' : ' ⏸';
       return `${i + 1}. ${owner} ${name} · ${this._scheduleLabel(j)}${paused}`;
     });
-    await this.sendMessage(
-      chatId,
-      [
+    return {
+      text: [
         `⏰ Jobs (${jobs.length})`,
         '',
         ...lines,
         '',
         '_open:_ /jobs 1',
         '_add:_ /jobs add in 20m …',
-      ].join('\n')
+      ].join('\n'),
+    };
+  }
+
+  /**
+   * Render the job detail property sheet: one property per line, each led
+   * by its icon. Buttons carry the actions in interactive deployments
+   * (two-tap delete: confirmDelete swaps in the confirm row); text mode
+   * keeps the full 3-action footer instead.
+   */
+  renderDetail(job: Job, confirmDelete = false): { text: string; keyboard?: Keyboard } {
+    const ref = job.name ?? job.id;
+    const lines = [`⏰ ${ref}`, `⚙️ ${this._scheduleLabel(job)}`];
+    lines.push(job.enabled ? '▶️ enabled' : '⏸️ paused');
+    let nextMs: number | null = null;
+    if (job.enabled) {
+      if (job.trigger.kind === 'once') nextMs = Date.parse(job.trigger.at);
+      if (job.trigger.kind === 'cron') nextMs = nextCronFire(job.trigger.expr, this.now());
+    }
+    if (nextMs) lines.push(`📅 next ${formatNextFire(nextMs, this.timezone, this.now())}`);
+    const flat = job.prompt.replace(/\n/g, ' ');
+    const trunc = flat.length > 60 ? `${flat.slice(0, 60)}…` : flat;
+    lines.push(`📄 "${trunc}"`);
+    if (this.buttons) {
+      const keyboard: Keyboard = confirmDelete
+        ? [
+            [{ text: '🗑 Confirm delete', callback_data: `ui:jc:${job.id}`, style: 'danger' }],
+            [{ text: '◀ Back', callback_data: 'ui:jb' }],
+          ]
+        : [
+            [
+              { text: '⚡ Run now', callback_data: `ui:jr:${job.id}` },
+              {
+                text: job.enabled ? '⏸️ Pause' : '▶️ Resume',
+                callback_data: `ui:jt:${job.id}`,
+              },
+            ],
+            [
+              { text: '🗑 Delete', callback_data: `ui:jd:${job.id}`, style: 'danger' },
+              { text: '◀ Back', callback_data: 'ui:jb' },
+            ],
+          ];
+      return { text: lines.join('\n'), keyboard };
+    }
+    lines.push(
+      '',
+      `_run:_ /jobs run ${ref}`,
+      `${job.enabled ? '_pause:_' : '_resume:_'} /jobs toggle ${ref}`,
+      `_delete:_ /jobs rm ${ref}`
     );
+    return { text: lines.join('\n') };
+  }
+
+  private async _cmdList(chatId: number | string): Promise<boolean> {
+    const r = this.renderList();
+    await this.sendMessage(chatId, r.text, r.keyboard);
     return true;
   }
 
@@ -1047,27 +1120,9 @@ export class JobManager {
     return true;
   }
 
-  /** Job detail property sheet: one property per line, each led by its icon. */
   private async _cmdDetail(job: Job, chatId: number | string): Promise<boolean> {
-    const ref = job.name ?? job.id;
-    const lines = [`⏰ ${ref}`, `⚙️ ${this._scheduleLabel(job)}`];
-    lines.push(job.enabled ? '▶️ enabled' : '⏸️ paused');
-    let nextMs: number | null = null;
-    if (job.enabled) {
-      if (job.trigger.kind === 'once') nextMs = Date.parse(job.trigger.at);
-      if (job.trigger.kind === 'cron') nextMs = nextCronFire(job.trigger.expr, this.now());
-    }
-    if (nextMs) lines.push(`📅 next ${formatNextFire(nextMs, this.timezone, this.now())}`);
-    const flat = job.prompt.replace(/\n/g, ' ');
-    const trunc = flat.length > 60 ? `${flat.slice(0, 60)}…` : flat;
-    lines.push(`📄 "${trunc}"`);
-    lines.push(
-      '',
-      `_run:_ /jobs run ${ref}`,
-      `${job.enabled ? '_pause:_' : '_resume:_'} /jobs toggle ${ref}`,
-      `_delete:_ /jobs rm ${ref}`
-    );
-    await this.sendMessage(chatId, lines.join('\n'));
+    const r = this.renderDetail(job);
+    await this.sendMessage(chatId, r.text, r.keyboard);
     return true;
   }
 
