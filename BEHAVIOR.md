@@ -408,6 +408,17 @@
 - sends an empty draft at turn start (native Thinking…)
 - streams composed sections into the draft, not a real message
 
+## Module: interactive UI (buttons)
+- /config mode renders picker buttons with ✓ on the current and a Back row
+- /config renders a compact drill-down menu with current values
+- jobs back tap re-renders the list menu in place
+- jobs drill-down: open detail, toggle, two-tap delete
+- stale picker taps answer with an expired toast and do not set anything
+- tapping a config menu entry drills into the picker in place
+- tapping a config menu entry with many values sends the text list as a new message
+- tapping a picker value sets it and edits the message to the confirmation
+- unauthorized users in groups cannot tap ui buttons
+
 ## Module: jobs api — create
 - creates cron jobs from "every" and "expr"
 - creates manual jobs that require a name
@@ -703,6 +714,14 @@
 - resolves naive absolute times only with a configured timezone
 - runs jobs by number (cached list) and by name
 - toggles and removes jobs by ref
+
+## Module: jobs interactive rendering (buttons)
+- detail renders action buttons and two-tap delete confirm
+- falls back to the numbered text list when > 6 jobs
+- paused detail offers Resume instead of Pause
+- paused jobs carry the ⏸ marker in their button label
+- renders a compact menu with drill-down callbacks when ≤ 6 jobs
+- without buttons the detail keeps the text footer and no keyboard
 
 ## Module: logger
 - child context merges and omits undefined values

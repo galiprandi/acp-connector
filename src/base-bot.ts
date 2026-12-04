@@ -1387,7 +1387,7 @@ export abstract class BaseBot implements PlatformBot {
    */
   protected async _handleStopCommand(channelId: string | number): Promise<boolean> {
     if (!this.busy) {
-      await this.sendMessage(channelId, 'Nothing to stop.');
+      await this.sendMessage(channelId, '⏹ Nothing to stop');
       return true;
     }
     if (this.cancelState) {
@@ -1406,7 +1406,18 @@ export abstract class BaseBot implements PlatformBot {
       requestedAt: Date.now(),
       timer: this._armCancelEscalation(channelId),
     };
-    await this.sendMessage(channelId, '⏳ Stop requested…');
+    // Transient states ride the native draft/thinking surface when the
+    // platform has one (operator decision) — the resolution (⏹ Stopped.)
+    // is always a real message. Platforms without drafts get the message.
+    if (this._supportsDrafts()) {
+      try {
+        await this._sendDraftToPlatform(this.draftSeq, '⏳ Stop requested…', { canStop: false });
+      } catch {
+        await this.sendMessage(channelId, '⏳ Stop requested…');
+      }
+    } else {
+      await this.sendMessage(channelId, '⏳ Stop requested…');
+    }
     this._emit('prompt.cancel_requested', {}, channelId);
     log
       .child({ platform: this.platformName, chat: this._maskId(channelId) })
@@ -1433,7 +1444,7 @@ export abstract class BaseBot implements PlatformBot {
   protected async _escalateCancel(channelId: string | number): Promise<void> {
     if (!this.cancelState || !this.busy) return;
     log.warn('⚠️ agent ignored cancellation — restarting the process');
-    await this.sendMessage(channelId, '⚠️ Agent is not stopping — restarting it…').catch(() => {});
+    await this.sendMessage(channelId, '⚠️ Agent not stopping · restarting…').catch(() => {});
     try {
       await this.acp.restart();
     } catch (err) {

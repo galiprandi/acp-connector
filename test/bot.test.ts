@@ -605,7 +605,7 @@ describe('BridgeBot', () => {
     await bot.start();
     const handler = onMessage;
     await handler({ chat: { id: 123 }, text: '/stop' });
-    expect(mockT.send).toHaveBeenCalledWith(123, 'Nothing to stop.', expect.anything());
+    expect(mockT.send).toHaveBeenCalledWith(123, '⏹ Nothing to stop', expect.anything());
     expect(acp.cancel).not.toHaveBeenCalled();
   });
 
@@ -2940,5 +2940,58 @@ describe('interactive UI (buttons)', () => {
       '⏰ Jobs · tap to manage',
       expect.objectContaining({ keyboard: expect.anything() })
     );
+  });
+});
+
+describe('/stop transient drafts', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.useFakeTimers();
+    mockT.capabilities.buttons = false;
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    delete (mockT as Record<string, unknown>).sendDraft;
+  });
+
+  it('stop requested rides the native draft when the platform has one', async () => {
+    (mockT as Record<string, unknown>).sendDraft = vi.fn(async () => [null, undefined]);
+    const { bot, acp } = createBot();
+    await bot.start();
+    acp.nextUpdate.mockReturnValue(new Promise(() => {}));
+    await onMessage({ chat: { id: 123 }, text: 'long task' });
+    await vi.waitFor(() => expect(bot.busy).toBe(true));
+    await onMessage({ chat: { id: 123 }, text: '/stop' });
+    const draft = (mockT as Record<string, unknown>).sendDraft as ReturnType<typeof vi.fn>;
+    expect(draft).toHaveBeenCalledWith(123, expect.any(Number), '⏳ Stop requested…', {
+      canStop: false,
+    });
+    // the transient note is not also a message
+    expect(mockT.send).not.toHaveBeenCalledWith(123, '⏳ Stop requested…', expect.anything());
+  });
+
+  it('falls back to a message when the draft send fails', async () => {
+    (mockT as Record<string, unknown>).sendDraft = vi.fn(async () => [
+      { kind: 'api', message: 'drafts not allowed here' },
+      null,
+    ]);
+    const { bot, acp } = createBot();
+    await bot.start();
+    acp.nextUpdate.mockReturnValue(new Promise(() => {}));
+    await onMessage({ chat: { id: 123 }, text: 'long task' });
+    await vi.waitFor(() => expect(bot.busy).toBe(true));
+    await onMessage({ chat: { id: 123 }, text: '/stop' });
+    expect(mockT.send).toHaveBeenCalledWith(123, '⏳ Stop requested…', expect.anything());
+  });
+
+  it('without drafts the transient note is a plain message', async () => {
+    const { bot, acp } = createBot();
+    await bot.start();
+    acp.nextUpdate.mockReturnValue(new Promise(() => {}));
+    await onMessage({ chat: { id: 123 }, text: 'long task' });
+    await vi.waitFor(() => expect(bot.busy).toBe(true));
+    await onMessage({ chat: { id: 123 }, text: '/stop' });
+    expect(mockT.send).toHaveBeenCalledWith(123, '⏳ Stop requested…', expect.anything());
   });
 });

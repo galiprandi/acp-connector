@@ -452,7 +452,7 @@ describe('DiscordBot', () => {
     const { bot, acp } = createBot();
     await bot.start();
     await dcMessage(bot, makeMessage('123', '/stop'));
-    expect(mockChannel.send).toHaveBeenCalledWith({ content: 'Nothing to stop.' });
+    expect(mockChannel.send).toHaveBeenCalledWith({ content: '⏹ Nothing to stop' });
     expect(acp.cancel).not.toHaveBeenCalled();
   });
 

@@ -441,7 +441,10 @@ IS the interactive help layer.
 - Inline keyboards: one button per row for anything with long labels;
   two columns proven illegible for names like Fusions.
 
-## 9. Implementation items (do not exist today)
+## 9. Implementation items
+
+Status: 1-10 implemented (branch feat/command-ui) · 9b is standing
+practice, not a feature. Remaining nuances live in §10.
 
 1. **Bridge-local filtering** for `/config <id> <text>`.
 2. **Uncapped list rendering** with correct chunking at row boundaries.
