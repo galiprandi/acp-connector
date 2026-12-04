@@ -209,13 +209,13 @@ export class BridgeBot extends BaseBot {
     // with descriptions instead of making users memorize the grammar.
     const [e] = (await this.transport.registerCommands?.([
       { command: 'stop', description: 'Cancel the current task' },
-      { command: 'sessions', description: 'List/switch sessions (new, <n>, rm)' },
-      { command: 'config', description: 'Show or set session options' },
-      { command: 'queue', description: 'List or clear pending prompts' },
-      { command: 'jobs', description: 'Scheduled & manual jobs' },
-      { command: 'time', description: 'Host/config/UTC clocks' },
+      { command: 'sessions', description: 'List, create and switch sessions' },
+      { command: 'config', description: 'View and change session settings' },
+      { command: 'queue', description: 'View and clear pending prompts' },
+      { command: 'jobs', description: 'Manage scheduled jobs' },
+      { command: 'time', description: 'Show clocks in every timezone' },
       { command: 'status', description: 'Agent state and uptime' },
-      { command: 'help', description: 'Show all commands' },
+      { command: 'help', description: 'List all commands' },
     ])) ?? [null, undefined];
     if (e) log.warn(`setMyCommands failed: ${e.message}`);
     if (this.privateTopics && this.transport.updateSettings) {

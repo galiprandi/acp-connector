@@ -703,6 +703,11 @@
 - counts jobs by trigger kind and names the soonest one-shot
 - returns null when there are no enabled jobs
 
+## Module: cron timezone semantics
+- detail renders the schedule and next fire consistently in operator time
+- matches wall-clock fields in the job timezone, not the host zone
+- shifts weekday patterns correctly across the week boundary
+
 ## Module: /jobs command
 - /jobs <n|name> opens the detail sheet instead of running
 - /jobs detail of a paused job offers resume
