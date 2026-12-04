@@ -2614,6 +2614,121 @@ describe('BridgeBot native drafts', () => {
     delete mockT.sendRichDraft;
   });
 
+  it('heartbeat refreshes a silent turn with the plain empty draft, never empty rich blocks', async () => {
+    // Regression: the heartbeat used to send {blocks: []} when nothing was
+    // composed yet — an API error on every beat that killed the draft ~30s
+    // into long silent turns (agent working on tools without emitting).
+    const acp = createMockAcp();
+    // The agent stays silent: after the first updates are consumed,
+    // nextUpdate hangs forever (turn stays open like a long tool call).
+    let consumed = false;
+    acp.nextUpdate = vi.fn(async () => {
+      if (!consumed) {
+        consumed = true;
+        return new Promise(() => {});
+      }
+      return new Promise(() => {});
+    });
+    mockT.sendDraft = vi.fn(async (): Promise<Result<void>> => [null, undefined]);
+    mockT.sendRichDraft = vi.fn(async (): Promise<Result<void>> => [null, undefined]);
+    const bot = new BridgeBot({
+      acp: acp as unknown as AcpClient,
+      transport: mockT,
+      allowedChatIds: [123],
+      agentCmd: 'acp-agent serve',
+    });
+    await bot.start();
+    await onMessage({ chat: { id: 123 }, text: 'hi' });
+    await vi.advanceTimersByTimeAsync(1000);
+    mockT.sendDraft.mockClear();
+    // Let two heartbeats fire (20s interval) with zero content composed.
+    await vi.advanceTimersByTimeAsync(45000);
+    // Heartbeats must refresh via the plain empty draft (valid), and the
+    // rich path must NEVER receive empty blocks — the exact API rejection
+    // that silently killed drafts before the fix.
+    expect(mockT.sendDraft).toHaveBeenCalledWith(123, expect.any(Number), '', {
+      canStop: true,
+    });
+    for (const call of mockT.sendRichDraft.mock.calls) {
+      expect(call[2].blocks.length).toBeGreaterThan(0);
+    }
+    delete mockT.sendRichDraft;
+  });
+
+  it('heartbeat re-sends composed rich content while the turn is open', async () => {
+    const acp = createMockAcp();
+    // First update surfaces the thought, then the agent goes silent (hangs)
+    // mid-turn — exactly a long tool execution window.
+    let served = false;
+    acp.nextUpdate = vi.fn(async () => {
+      if (!served) {
+        served = true;
+        return {
+          kind: 'update',
+          update: { sessionUpdate: 'agent_thought', content: { type: 'text', text: 'mulling' } },
+        } as MockAcpUpdate;
+      }
+      return new Promise(() => {});
+    });
+    mockT.sendDraft = vi.fn(async (): Promise<Result<void>> => [null, undefined]);
+    mockT.sendRichDraft = vi.fn(async (): Promise<Result<void>> => [null, undefined]);
+    const bot = new BridgeBot({
+      acp: acp as unknown as AcpClient,
+      transport: mockT,
+      allowedChatIds: [123],
+      agentCmd: 'acp-agent serve',
+      showThoughts: true,
+    });
+    await bot.start();
+    await onMessage({ chat: { id: 123 }, text: 'hi' });
+    await vi.advanceTimersByTimeAsync(1000);
+    const beforeHeartbeat = mockT.sendRichDraft.mock.calls.length;
+    expect(beforeHeartbeat).toBeGreaterThan(0);
+    // A heartbeat fires with content composed: the rich draft is re-sent
+    // (keeps the draft alive past Telegram's 30s timeout).
+    await vi.advanceTimersByTimeAsync(21000);
+    expect(mockT.sendRichDraft.mock.calls.length).toBeGreaterThan(beforeHeartbeat);
+    delete mockT.sendRichDraft;
+  });
+
+  it('a draft API rejecting empty rich blocks never fires across a silent turn (smoke)', async () => {
+    // Smoke test simulating the REAL Telegram API contract: empty blocks are
+    // rejected. Before the fix, this scenario produced a heartbeat failure
+    // every 20s and the draft died mid-turn.
+    const acp = createMockAcp();
+    acp.nextUpdate = vi.fn(async () => new Promise(() => {}));
+    mockT.sendDraft = vi.fn(async (): Promise<Result<void>> => [null, undefined]);
+    const richRejections: string[] = [];
+    mockT.sendRichDraft = vi.fn(
+      async (_chat: number, _seq: number, rich: { blocks: unknown[] }): Promise<Result<void>> => {
+        if (!rich.blocks || rich.blocks.length === 0) {
+          richRejections.push('empty blocks rejected');
+          return [
+            {
+              kind: 'api',
+              message: 'Bad Request: rich message blocks are empty',
+              retryable: false,
+            },
+            undefined,
+          ] as unknown as Result<void>;
+        }
+        return [null, undefined];
+      }
+    );
+    const bot = new BridgeBot({
+      acp: acp as unknown as AcpClient,
+      transport: mockT,
+      allowedChatIds: [123],
+      agentCmd: 'acp-agent serve',
+    });
+    await bot.start();
+    await onMessage({ chat: { id: 123 }, text: 'hi' });
+    // Simulate a 90s silent turn — the original failure window.
+    await vi.advanceTimersByTimeAsync(90000);
+    expect(richRejections).toEqual([]);
+    delete mockT.sendRichDraft;
+  });
+
   it('does not use drafts when nativeDrafts is false', async () => {
     const { bot, acp } = createDraftBot({ nativeDrafts: false });
     await bot.start();
