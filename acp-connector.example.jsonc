@@ -49,7 +49,7 @@
   // "sessionConfigPath": "acp_session.jsonc",
 
   // Show agent thoughts in chat (default: false)
-  "showThoughts": false,
+  "showThoughts": true,
 
   // Show tool calls (e.g. "Read file", "Run tests") in chat (default: true)
   // Set to false when the agent is not used for programming and only the final answer matters

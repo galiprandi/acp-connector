@@ -5,6 +5,11 @@ All notable changes to acp-connector will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.28.4] - 2026-12-04
+
+### Changed
+- `showThoughts` now defaults to **true** (with `showTools` and `showPlan` already on) — ephemeral draft sections make reasoning visible during the turn without ever polluting the final message, so the richer interface is the right default. Setup wizard default updated to match
+
 ## [0.28.3] - 2026-12-04
 
 ### Fixed

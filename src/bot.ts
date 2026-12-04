@@ -121,7 +121,7 @@ export class BridgeBot extends BaseBot {
     allowedChatIds,
     allowedUserIds = [],
     agentCmd,
-    showThoughts = false,
+    showThoughts = true,
     nativeDrafts = true,
     nativeStopButton = true,
     privateTopics = false,

@@ -57,7 +57,7 @@ export class DiscordBot extends BaseBot {
     allowedChannelIds,
     allowedUserIds = [],
     agentCmd,
-    showThoughts = false,
+    showThoughts = true,
     showTools = true,
     showPlan = true,
     streaming = true,

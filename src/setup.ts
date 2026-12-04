@@ -118,9 +118,11 @@ export async function setup(): Promise<void> {
   console.log('\nStep 5: Agent thoughts (optional)\n');
   console.log('Some agents share their reasoning ("thoughts") before responding.');
   console.log('Do you want to see those in chat, or just the final response?\n');
-  const showThoughtsStr = await ask(rl, 'Show agent thoughts? (y/N): ');
+  const showThoughtsStr = await ask(rl, 'Show agent thoughts? (Y/n): ');
   const showThoughts =
-    showThoughtsStr.toLowerCase() === 'y' || showThoughtsStr.toLowerCase() === 'yes';
+    showThoughtsStr.trim() === '' ||
+    showThoughtsStr.toLowerCase() === 'y' ||
+    showThoughtsStr.toLowerCase() === 'yes';
 
   rl.close();
 
