@@ -770,7 +770,7 @@ describe('BridgeBot', () => {
     const handler = onMessage;
     await handler({ chat: { id: 123 }, text: '/sessions new' });
     expect(acp.newSession).toHaveBeenCalled();
-    expect(mockT.send).toHaveBeenCalledWith(123, '🆕 New session started: `new-session-id`', {
+    expect(mockT.send).toHaveBeenCalledWith(123, '💬 New session · new-session-id', {
       parseMode: 'Markdown',
     });
   });
@@ -784,11 +784,9 @@ describe('BridgeBot', () => {
     await vi.waitFor(() => expect(bot.busy).toBe(true));
     await handler({ chat: { id: 123 }, text: '/sessions new' });
     expect(acp.newSession).not.toHaveBeenCalled();
-    expect(mockT.send).toHaveBeenCalledWith(
-      123,
-      'Cannot start new session while busy. Use /stop first.',
-      { parseMode: 'Markdown' }
-    );
+    expect(mockT.send).toHaveBeenCalledWith(123, '❌ Agent is busy · /stop first, then retry', {
+      parseMode: 'Markdown',
+    });
   });
 
   it('/sessions lists available sessions', async () => {
@@ -799,7 +797,7 @@ describe('BridgeBot', () => {
     expect(acp.listSessions).toHaveBeenCalled();
     expect(mockT.send).toHaveBeenCalledWith(
       123,
-      '*Sessions:*\n  1. Session 1\n  2. s2\n\n/sessions new — fresh · /sessions `<n|id>` — switch · /sessions rm `<id>` — delete',
+      '💬 Sessions (2)\n\n1. Session 1\n2. s2\n\n_new:_ /sessions new\n_switch:_ /sessions 2',
       { parseMode: 'Markdown' }
     );
   });
@@ -819,7 +817,7 @@ describe('BridgeBot', () => {
     const handler = onMessage;
     await handler({ chat: { id: 123 }, text: '/sessions 2' });
     expect(acp.loadSession).not.toHaveBeenCalled();
-    expect(mockT.send).toHaveBeenCalledWith(123, 'Run /sessions first to get a numbered list.', {
+    expect(mockT.send).toHaveBeenCalledWith(123, '❌ No list in context · run /sessions first', {
       parseMode: 'Markdown',
     });
   });
@@ -831,11 +829,9 @@ describe('BridgeBot', () => {
     await handler({ chat: { id: 123 }, text: '/sessions' });
     await handler({ chat: { id: 123 }, text: '/sessions 99' });
     expect(acp.loadSession).not.toHaveBeenCalled();
-    expect(mockT.send).toHaveBeenCalledWith(
-      123,
-      'No session #99 — run /sessions to see 2 entries.',
-      { parseMode: 'Markdown' }
-    );
+    expect(mockT.send).toHaveBeenCalledWith(123, '❌ No session #99 · 2 in the last list', {
+      parseMode: 'Markdown',
+    });
   });
 
   it('/sessions when not supported sends error', async () => {
@@ -846,7 +842,7 @@ describe('BridgeBot', () => {
     await handler({ chat: { id: 123 }, text: '/sessions' });
     expect(mockT.send).toHaveBeenCalledWith(
       123,
-      'Cannot list sessions: Agent does not support session/list',
+      '❌ Cannot list sessions · Agent does not support session/list',
       { parseMode: 'Markdown' }
     );
   });
@@ -857,7 +853,7 @@ describe('BridgeBot', () => {
     const handler = onMessage;
     await handler({ chat: { id: 123 }, text: '/sessions abc-123' });
     expect(acp.loadSession).toHaveBeenCalledWith('abc-123');
-    expect(mockT.send).toHaveBeenCalledWith(123, '🔄 Switched to session: `abc-123`', {
+    expect(mockT.send).toHaveBeenCalledWith(123, '💬 Switched · abc-123', {
       parseMode: 'Markdown',
     });
   });
@@ -867,7 +863,7 @@ describe('BridgeBot', () => {
     await bot.start();
     const handler = onMessage;
     await handler({ chat: { id: 123 }, text: '/sessions rm' });
-    expect(mockT.send).toHaveBeenCalledWith(123, 'Usage: /sessions rm `<id>`', {
+    expect(mockT.send).toHaveBeenCalledWith(123, '❌ Missing session · /sessions rm <n|id>', {
       parseMode: 'Markdown',
     });
   });
@@ -881,11 +877,9 @@ describe('BridgeBot', () => {
     await vi.waitFor(() => expect(bot.busy).toBe(true));
     await handler({ chat: { id: 123 }, text: '/sessions abc-123' });
     expect(acp.loadSession).not.toHaveBeenCalled();
-    expect(mockT.send).toHaveBeenCalledWith(
-      123,
-      'Cannot switch session while busy. Use /stop first.',
-      { parseMode: 'Markdown' }
-    );
+    expect(mockT.send).toHaveBeenCalledWith(123, '❌ Agent is busy · /stop first, then retry', {
+      parseMode: 'Markdown',
+    });
   });
 
   it('/new on error sends error message', async () => {
@@ -894,7 +888,7 @@ describe('BridgeBot', () => {
     acp.newSession.mockRejectedValueOnce(new Error('agent crashed'));
     const handler = onMessage;
     await handler({ chat: { id: 123 }, text: '/sessions new' });
-    expect(mockT.send).toHaveBeenCalledWith(123, 'Failed to create session: agent crashed', {
+    expect(mockT.send).toHaveBeenCalledWith(123, '❌ Failed to create session · agent crashed', {
       parseMode: 'Markdown',
     });
   });
@@ -1168,13 +1162,10 @@ describe('BridgeBot', () => {
     await bot.start();
     const handler = onMessage;
     await handler({ chat: { id: 123 }, text: '/help' });
-    expect(mockT.send).toHaveBeenCalledWith(
-      123,
-      expect.stringContaining('/jobs add `[as <name>] <when> <prompt>`'),
-      { parseMode: 'Markdown' }
-    );
     const text = mockT.send.mock.calls[0][1];
-    expect(text).toContain('*Commands:*');
+    expect(text).toContain('👋 acp-connector');
+    expect(text).toContain('⏹ /stop · cancel current task');
+    expect(text).toContain('⏰ /jobs · scheduled prompts');
     expect(text).not.toContain('Agent commands');
     expect(text).not.toContain('/compact');
     expect(text).not.toContain('/rename');
@@ -1556,7 +1547,7 @@ describe('BridgeBot', () => {
     const handler = onMessage;
     await handler({ chat: { id: 123 }, text: '/sessions rm other-session' });
     expect(acp.deleteSession).toHaveBeenCalledWith('other-session');
-    expect(mockT.send).toHaveBeenCalledWith(123, '🗑 Deleted session: `other-session`', {
+    expect(mockT.send).toHaveBeenCalledWith(123, '💬 Deleted · other-session', {
       parseMode: 'Markdown',
     });
   });
@@ -1566,7 +1557,7 @@ describe('BridgeBot', () => {
     await bot.start();
     const handler = onMessage;
     await handler({ chat: { id: 123 }, text: '/sessions rm' });
-    expect(mockT.send).toHaveBeenCalledWith(123, 'Usage: /sessions rm `<id>`', {
+    expect(mockT.send).toHaveBeenCalledWith(123, '❌ Missing session · /sessions rm <n|id>', {
       parseMode: 'Markdown',
     });
   });
@@ -1578,7 +1569,7 @@ describe('BridgeBot', () => {
     await handler({ chat: { id: 123 }, text: '/sessions rm test-session-id' });
     expect(mockT.send).toHaveBeenCalledWith(
       123,
-      'Cannot delete the active session. Use /sessions new first.',
+      '❌ Cannot delete the active session · /sessions new first',
       { parseMode: 'Markdown' }
     );
   });
@@ -1589,7 +1580,7 @@ describe('BridgeBot', () => {
     acp.deleteSession.mockRejectedValueOnce(new Error('agent rejected'));
     const handler = onMessage;
     await handler({ chat: { id: 123 }, text: '/sessions rm other-session' });
-    expect(mockT.send).toHaveBeenCalledWith(123, 'Failed to delete session: agent rejected', {
+    expect(mockT.send).toHaveBeenCalledWith(123, '❌ Failed to delete session · agent rejected', {
       parseMode: 'Markdown',
     });
   });
@@ -2028,11 +2019,13 @@ describe('/queue and /status', () => {
 
     await handler({ chat: { id: 123 }, message_id: 4, text: '/queue' });
     const call = mockT.send.mock.calls.find(
-      (c) => typeof c[1] === 'string' && c[1].includes('Queued prompts')
+      (c) => typeof c[1] === 'string' && c[1].includes('📥 Queue (2)')
     );
     expect(call).toBeDefined();
     expect(call[1]).toContain('1. queued one');
     expect(call[1]).toContain('2. queued two');
+    expect(call[1]).toContain('_rm:_ /queue rm 1');
+    expect(call[1]).toContain('_clear:_ /queue clear');
     unblock();
     await vi.advanceTimersByTimeAsync(1000);
   });
@@ -2042,7 +2035,7 @@ describe('/queue and /status', () => {
     await bot.start();
     const handler = onMessage;
     await handler({ chat: { id: 123 }, message_id: 1, text: '/queue' });
-    expect(mockT.send).toHaveBeenCalledWith(123, 'Queue is empty.', {
+    expect(mockT.send).toHaveBeenCalledWith(123, '📥 Queue is empty', {
       parseMode: 'Markdown',
     });
   });
@@ -2057,7 +2050,7 @@ describe('/queue and /status', () => {
     await handler({ chat: { id: 123 }, message_id: 3, text: 'second queued' });
 
     await handler({ chat: { id: 123 }, message_id: 4, text: '/queue cancel 1' });
-    expect(mockT.send).toHaveBeenCalledWith(123, '🗑 Cancelled queued prompt 1: first queued', {
+    expect(mockT.send).toHaveBeenCalledWith(123, '📥 Cancelled 1 · first queued', {
       parseMode: 'Markdown',
     });
     // Cleared the queued reaction on the removed item
@@ -2071,7 +2064,7 @@ describe('/queue and /status', () => {
     await bot.start();
     const handler = onMessage;
     await handler({ chat: { id: 123 }, message_id: 1, text: '/queue cancel 9' });
-    expect(mockT.send).toHaveBeenCalledWith(123, 'Usage: /queue rm `<position>`', {
+    expect(mockT.send).toHaveBeenCalledWith(123, '❌ No queued prompt #9 · /queue to list', {
       parseMode: 'Markdown',
     });
   });
@@ -2086,7 +2079,7 @@ describe('/queue and /status', () => {
     await handler({ chat: { id: 123 }, message_id: 3, text: 'two' });
 
     await handler({ chat: { id: 123 }, message_id: 4, text: '/queue clear' });
-    expect(mockT.send).toHaveBeenCalledWith(123, '🗑 Cleared 2 queued prompt(s).', {
+    expect(mockT.send).toHaveBeenCalledWith(123, '📥 Cleared 2 queued prompt(s)', {
       parseMode: 'Markdown',
     });
     unblock();

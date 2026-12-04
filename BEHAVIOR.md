@@ -230,22 +230,22 @@
 ## Module: BridgeBot
 - /config <boolean> true sets a boolean option
 - /config <boolean> with non-boolean value sends hint
+- /config <id> <filter> with a single match applies it directly
+- /config <id> <filter> with multiple matches lists them and numbers pick from it
+- /config <id> <filter> with no match reports the total
 - /config <id> <n> out of range reports the list size
 - /config <id> <n> sets the option by list index
-- /config <id> <unknown value> sends available values
-- /config <id> <value> sets the option
+- /config <id> <value> sets the option by exact value
 - /config <id> lists the option values numbered with current marker
-- /config <unknown> sends available option ids
-- /config lists all config options with current values
+- /config <unknown> reports the unknown option
+- /config lists all config options with semantic icons and display values
 - /config mode <id> switches mode via set_mode
-- /config mode <n> switches mode by index
-- /config mode <unknown> sends available values
-- /config mode lists modes as a synthetic option
+- /config mode <n> switches mode by index against the last shown list
+- /config mode <n> without a shown list asks for one
+- /config mode <unknown> reports no match
+- /config mode lists modes as a synthetic picker
 - /config mode on error sends error message
 - /config mode when no modes available reports unknown option
-- /config model <n> sets the model by list index
-- /config model <value> sets the model
-- /config model without value lists model options
 - /config on error sends error message
 - /config with no config options and no modes sends message
 - /help shows only bridge commands, not agent-advertised ones

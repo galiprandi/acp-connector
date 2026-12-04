@@ -9,7 +9,7 @@ import { type AcpClient, BRIDGE_VERSION } from './acp-client.js';
 import type { AliasDirectory } from './aliases.js';
 import type { PlatformBot, PromptSource } from './bot.js';
 import { identityPrefix, type SenderInfo } from './identity.js';
-import { systemTimezone } from './jobs.js';
+import { systemTimezone, tzOffsetMs } from './jobs.js';
 import { log } from './logger.js';
 import type { MediaHandler } from './media.js';
 import type { TransportHealth } from './transport/types.js';
@@ -20,6 +20,7 @@ import {
   optionIcon,
   type PickerRow,
   renderPickerList,
+  truncPrompt,
 } from './ui.js';
 import type { WebhookEmitter } from './webhooks.js';
 
@@ -465,15 +466,18 @@ export abstract class BaseBot implements PlatformBot {
 
   private async _handleNewSession(channelId: string | number): Promise<boolean> {
     if (this.busy) {
-      await this.sendMessage(channelId, 'Cannot start new session while busy. Use /stop first.');
+      await this.sendMessage(channelId, errorLine('Agent is busy', '/stop first, then retry'));
       return true;
     }
     try {
       const newId = await this.acp.newSession();
-      await this.sendMessage(channelId, `🆕 New session started: \`${newId}\``);
+      await this.sendMessage(channelId, `💬 New session · ${newId}`);
       log.info(`🆕 new session: ${newId}`);
     } catch (err) {
-      await this.sendMessage(channelId, `Failed to create session: ${(err as Error).message}`);
+      await this.sendMessage(
+        channelId,
+        errorLine('Failed to create session', (err as Error).message)
+      );
     }
     return true;
   }
@@ -486,21 +490,29 @@ export abstract class BaseBot implements PlatformBot {
       const sessions = await this.acp.listSessions();
       this.lastSessionList = { sessions, at: Date.now() };
       if (sessions.length === 0) {
-        await this.sendMessage(channelId, 'No sessions available.');
+        await this.sendMessage(channelId, '💬 No sessions · /sessions new');
         return true;
       }
       const lines = sessions.map((s, i) => {
-        const title = s.title?.trim() || s.sessionId.slice(0, 12);
-        const age = s.updatedAt ? ` — ${this._formatSessionAge(s.updatedAt)}` : '';
-        const marker = s.sessionId === this.acp.sessionId ? '▶ ' : '  ';
-        return `${marker}${i + 1}. ${title}${age}`;
+        const raw = s.title?.trim() || s.sessionId.slice(0, 12);
+        const title = raw.length > 32 ? `${raw.slice(0, 32)}…` : raw;
+        const mark = s.sessionId === this.acp.sessionId ? ' ✓' : '';
+        const age = s.updatedAt ? ` · ${this._formatSessionAge(s.updatedAt)}` : '';
+        return `${i + 1}. ${title}${mark}${age}`;
       });
       await this.sendMessage(
         channelId,
-        `*Sessions:*\n${lines.join('\n')}\n\n/sessions new — fresh · /sessions \`<n|id>\` — switch · /sessions rm \`<id>\` — delete`
+        [
+          `💬 Sessions (${sessions.length})`,
+          '',
+          ...lines,
+          '',
+          footerLine('new', '/sessions new'),
+          footerLine('switch', '/sessions 2'),
+        ].join('\n')
       );
     } catch (err) {
-      await this.sendMessage(channelId, `Cannot list sessions: ${(err as Error).message}`);
+      await this.sendMessage(channelId, errorLine('Cannot list sessions', (err as Error).message));
     }
     return true;
   }
@@ -510,7 +522,7 @@ export abstract class BaseBot implements PlatformBot {
     const then = Date.parse(iso);
     if (Number.isNaN(then)) return '';
     const mins = Math.floor((Date.now() - then) / 60000);
-    if (mins < 1) return 'just now';
+    if (mins < 1) return 'now';
     if (mins < 60) return `${mins}m ago`;
     const hours = Math.floor(mins / 60);
     if (hours < 24) return `${hours}h ago`;
@@ -530,12 +542,12 @@ export abstract class BaseBot implements PlatformBot {
       const fresh =
         cached && Date.now() - cached.at < BaseBot.SESSION_LIST_TTL_MS ? cached.sessions : null;
       if (!fresh) {
-        return { error: 'Run /sessions first to get a numbered list.' };
+        return { error: errorLine('No list in context', 'run /sessions first') };
       }
       const idx = Number.parseInt(arg, 10) - 1;
       const hit = fresh[idx];
       if (!hit) {
-        return { error: `No session #${arg} — run /sessions to see ${fresh.length} entries.` };
+        return { error: errorLine(`No session #${arg}`, `${fresh.length} in the last list`) };
       }
       return { id: hit.sessionId };
     }
@@ -544,11 +556,14 @@ export abstract class BaseBot implements PlatformBot {
 
   private async _handleSwitchSession(channelId: string | number, arg: string): Promise<boolean> {
     if (!arg) {
-      await this.sendMessage(channelId, 'Usage: /sessions `<n>` or /sessions `<id>`');
+      await this.sendMessage(
+        channelId,
+        errorLine('Missing session', '/sessions <n> or /sessions <id>')
+      );
       return true;
     }
     if (this.busy) {
-      await this.sendMessage(channelId, 'Cannot switch session while busy. Use /stop first.');
+      await this.sendMessage(channelId, errorLine('Agent is busy', '/stop first, then retry'));
       return true;
     }
     const resolved = this._resolveSessionArg(arg);
@@ -558,17 +573,20 @@ export abstract class BaseBot implements PlatformBot {
     }
     try {
       const id = await this.acp.loadSession(resolved.id);
-      await this.sendMessage(channelId, `🔄 Switched to session: \`${id}\``);
+      await this.sendMessage(channelId, `💬 Switched · ${id}`);
       log.info(`🔄 switched to session: ${id}`);
     } catch (err) {
-      await this.sendMessage(channelId, `Failed to switch session: ${(err as Error).message}`);
+      await this.sendMessage(
+        channelId,
+        errorLine('Failed to switch session', (err as Error).message)
+      );
     }
     return true;
   }
 
   private async _handleDeleteSession(channelId: string | number, arg: string): Promise<boolean> {
     if (!arg) {
-      await this.sendMessage(channelId, 'Usage: /sessions rm `<id>`');
+      await this.sendMessage(channelId, errorLine('Missing session', '/sessions rm <n|id>'));
       return true;
     }
     // Numeric refs resolve against the cached /sessions list too.
@@ -584,16 +602,19 @@ export abstract class BaseBot implements PlatformBot {
     if (target === this.acp.sessionId) {
       await this.sendMessage(
         channelId,
-        'Cannot delete the active session. Use /sessions new first.'
+        errorLine('Cannot delete the active session', '/sessions new first')
       );
       return true;
     }
     try {
       await this.acp.deleteSession(target);
-      await this.sendMessage(channelId, `🗑 Deleted session: \`${target}\``);
+      await this.sendMessage(channelId, `💬 Deleted · ${target}`);
       log.info(`🗑 deleted session: ${target}`);
     } catch (err) {
-      await this.sendMessage(channelId, `Failed to delete session: ${(err as Error).message}`);
+      await this.sendMessage(
+        channelId,
+        errorLine('Failed to delete session', (err as Error).message)
+      );
     }
     return true;
   }
@@ -611,7 +632,7 @@ export abstract class BaseBot implements PlatformBot {
       this.queue = [];
       await this.sendMessage(
         channelId,
-        count === 0 ? 'Queue is already empty.' : `🗑 Cleared ${count} queued prompt(s).`
+        count === 0 ? '📥 Queue is already empty' : `📥 Cleared ${count} queued prompt(s)`
       );
       return true;
     }
@@ -619,30 +640,36 @@ export abstract class BaseBot implements PlatformBot {
     if (sub === 'rm' || sub === 'cancel') {
       const idx = parseInt(arg.split(/\s+/)[1] ?? '', 10);
       if (Number.isNaN(idx) || idx < 1 || idx > this.queue.length) {
-        await this.sendMessage(channelId, 'Usage: /queue rm `<position>`');
+        await this.sendMessage(
+          channelId,
+          errorLine(`No queued prompt #${arg.split(/\s+/)[1] ?? ''}`, '/queue to list')
+        );
         return true;
       }
       const [removed] = this.queue.splice(idx - 1, 1);
       if (removed.queuedReaction && removed.messageId !== undefined) {
         this._clearQueuedReaction(removed.channelId, removed.messageId).catch(() => {});
       }
-      const preview = removed.text.slice(0, 60).replace(/\n/g, ' ');
-      await this.sendMessage(
-        channelId,
-        `🗑 Cancelled queued prompt ${idx}: ${preview}${removed.text.length > 60 ? '…' : ''}`
-      );
+      await this.sendMessage(channelId, `📥 Cancelled ${idx} · ${truncPrompt(removed.text)}`);
       return true;
     }
 
     if (this.queue.length === 0) {
-      await this.sendMessage(channelId, 'Queue is empty.');
+      await this.sendMessage(channelId, '📥 Queue is empty');
       return true;
     }
-    const lines = this.queue.map((item, i) => {
-      const preview = item.text.slice(0, 60).replace(/\n/g, ' ');
-      return `${i + 1}. ${preview}${item.text.length > 60 ? '…' : ''}`;
-    });
-    await this.sendMessage(channelId, `*Queued prompts:*\n${lines.join('\n')}`);
+    const lines = this.queue.map((item, i) => `${i + 1}. ${truncPrompt(item.text)}`);
+    await this.sendMessage(
+      channelId,
+      [
+        `📥 Queue (${this.queue.length})`,
+        '',
+        ...lines,
+        '',
+        footerLine('rm', '/queue rm 1'),
+        footerLine('clear', '/queue clear'),
+      ].join('\n')
+    );
     return true;
   }
 
@@ -655,24 +682,33 @@ export abstract class BaseBot implements PlatformBot {
    */
   private async _handleTimeCommand(channelId: string | number): Promise<boolean> {
     const now = new Date();
-    const fmt = (tz: string) =>
-      new Intl.DateTimeFormat('en-US', {
-        timeZone: tz,
-        weekday: 'short',
-        year: 'numeric',
-        month: 'short',
-        day: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-        timeZoneName: 'shortOffset',
-      }).format(now);
-    const hostTz = systemTimezone();
+    const primaryTz = this.timezone ?? systemTimezone();
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: primaryTz,
+      weekday: 'short',
+      month: 'short',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+      hour12: true,
+    }).formatToParts(now);
+    const pv = (type: string) => parts.find((p) => p.type === type)?.value ?? '';
+    const offsetMs = tzOffsetMs(primaryTz, now.getTime());
+    const offH = Math.trunc(offsetMs / 3600000);
+    const offM = Math.abs(Math.trunc((offsetMs % 3600000) / 60000));
+    const offLabel = `UTC${offH >= 0 ? '+' : '-'}${Math.abs(offH)}${offM ? `:${String(offM).padStart(2, '0')}` : ''}`;
+    const primary = `🕐 ${pv('weekday')} ${pv('month')} ${pv('day')}, ${pv('hour')}:${pv('minute')} ${pv('dayPeriod')} (${offLabel})`;
+    const utcTime = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'UTC',
+      hour: 'numeric',
+      minute: '2-digit',
+      hour12: true,
+    }).format(now);
     const lines = [
-      `🕐 Host:   ${fmt(hostTz)} — ${hostTz}`,
-      this.timezone
-        ? `⚙️ Config: ${fmt(this.timezone)} — ${this.timezone}`
-        : '⚙️ Config: (no timezone set — naive times are rejected)',
-      `🌐 UTC:    ${fmt('UTC')}`,
+      primary,
+      `Host · \`${systemTimezone()}\``,
+      this.timezone ? `Config · \`${this.timezone}\`` : 'Config · not set',
+      `UTC · ${utcTime}`,
     ];
     await this.sendMessage(channelId, lines.join('\n'));
     return true;
@@ -1057,18 +1093,14 @@ export abstract class BaseBot implements PlatformBot {
    */
   protected _bridgeCommandHelpLines(): string[] {
     return [
-      '  /stop — cancel the current task',
-      '  /sessions — list sessions (numbered)',
-      '  /sessions new — start a fresh session',
-      '  /sessions `<n|id>` — switch session · /sessions rm `<id>` — delete',
-      '  /config — list session options (model, mode, …)',
-      '  /config `<id> [n|value]` — show or set an option',
-      '  /queue — list pending prompts · /queue rm `<n>` · /queue clear',
-      '  /jobs — list scheduled/manual jobs',
-      '  /jobs add `[as <name>] <when> <prompt>` — `in 20m` · `every 1h` · date · cron · `manual`',
-      '  /jobs run|toggle|rm `<n|name>` — manage a job',
-      '  /time — host/config/UTC clocks',
-      '  /status — agent state, session, queue and uptime',
+      '⏹ /stop · cancel current task',
+      '💬 /sessions · list, new, switch, delete',
+      '⚙️ /config · model, mode, thinking',
+      '📥 /queue · pending prompts',
+      '⏰ /jobs · scheduled prompts',
+      '🕐 /time · clocks',
+      '📊 /status · agent state',
+      ...(this.networkSummary ? ['🌐 /a2a · peer network'] : []),
     ];
   }
 

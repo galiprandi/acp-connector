@@ -78,7 +78,7 @@ describe.skipIf(!RUN)('e2e agent matrix', () => {
         const list = await c.rt.bot.cmd('/sessions');
         const text = list.map((m) => m.text ?? '').join('\n');
         // Either a numbered list or a graceful capability message.
-        expect(text).toMatch(/Sessions:|No sessions|Cannot list sessions/);
+        expect(text).toMatch(/Sessions \(|No sessions|Cannot list sessions/);
         // Numeric ref resolves against the cached list — success or a
         // graceful resolution error, never a crash.
         const out = await c.rt.bot.cmd('/sessions 1');
@@ -133,8 +133,8 @@ describe.skipIf(!RUN)('e2e agent matrix', () => {
         if (!c.rt) return ctx.skip();
         const out = await c.rt.bot.cmd('/time');
         const text = out.map((m) => m.text ?? '').join('\n');
-        expect(text).toContain('Host:');
-        expect(text).toContain('UTC:');
+        expect(text).toContain('Host ·');
+        expect(text).toContain('UTC ·');
       });
 
       it('/status reports the monitoring layout', async (ctx) => {
@@ -240,7 +240,10 @@ describe.skipIf(!RUN)('e2e agent matrix', () => {
         expect(text.length).toBeGreaterThan(0);
         const list = await c.rt.bot.cmd('/jobs');
         const listText = list.map((m) => m.text ?? '').join('\n');
-        expect(listText).toContain('matrix once probe');
+        expect(listText).toContain('⏰ Jobs');
+        // prompts live in the detail sheet, not the list — once jobs sort first
+        const detail = await c.rt.bot.cmd('/jobs 1');
+        expect(detail.map((m) => m.text ?? '').join('\n')).toContain('matrix once probe');
         // cleanup: remove the probe job by name-less ref — find its id via state
         const jobs = (c.rt.bot.store.get('jobs') as Array<{ id: string; prompt: string }>) ?? [];
         const probe = jobs.find((j) => j.prompt === 'matrix once probe');

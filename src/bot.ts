@@ -503,16 +503,10 @@ export class BridgeBot extends BaseBot {
     await this.sendMessage(
       cid,
       [
-        '👋 *acp-connector*',
+        '👋 acp-connector',
+        'Send any message to your agent',
         '',
-        "Send any message and I'll forward it to your coding agent.",
-        '',
-        '*Commands:*',
         ...this._bridgeCommandHelpLines(),
-        '',
-        'Any other text is sent to the agent.',
-        '',
-        '📖 Docs: https://github.com/galiprandi/acp-connector#readme',
       ].join('\n')
     );
     return true;

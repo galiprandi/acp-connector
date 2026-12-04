@@ -424,13 +424,13 @@ describe('/jobs command', () => {
     messages = [];
     await m.handleCommand('/jobs', 12345);
     const text = messages[0]?.text ?? '';
-    expect(text).toContain('⏰');
-    expect(text).toContain('🔁');
-    expect(text).toContain('⚡');
-    expect(text).toContain('`logs`');
-    expect(text).toContain('`deploy`');
-    expect(text).toContain('1.');
-    expect(text).toContain('3.');
+    expect(text).toContain('⏰ Jobs (3)');
+    expect(text).toContain('1. 👤');
+    expect(text).toContain('logs');
+    expect(text).toContain('deploy · manual');
+    expect(text).toContain('`0 * * * *`'); // complex cron falls back to raw expr
+    expect(text).toContain('_open:_ /jobs 1');
+    expect(text).not.toContain('🔁');
   });
 
   it('adds a relative one-shot job: /jobs add in 20m <prompt>', async () => {
@@ -442,7 +442,8 @@ describe('/jobs command', () => {
       new Date(nowMs + 20 * 60_000).toISOString()
     );
     expect(job?.prompt).toBe('check the oven');
-    expect(messages.at(-1)?.text).toContain('✅');
+    expect(messages.at(-1)?.text).toContain('⏰');
+    expect(messages.at(-1)?.text).toContain('"check the oven"');
   });
 
   it('adds an interval job: /jobs add every 1h <prompt>', async () => {
@@ -508,10 +509,45 @@ describe('/jobs command', () => {
     await m.handleCommand('/jobs', 12345); // populate cache
     await m.handleCommand('/jobs run 2', 12345);
     expect(sent[0]?.text).toBe('second');
-    await m.handleCommand('/jobs two', 12345); // bare ref runs
-    expect(sent[1]?.text).toBe('second');
     await m.handleCommand('/jobs run one', 12345);
-    expect(sent[2]?.text).toBe('first');
+    expect(sent[1]?.text).toBe('first');
+  });
+
+  it('/jobs <n|name> opens the detail sheet instead of running', async () => {
+    const m = makeManager();
+    m.create({ prompt: 'deploy steps', trigger: { kind: 'manual' }, name: 'deploy' });
+    await m.handleCommand('/jobs', 12345); // populate cache
+    messages = [];
+    await m.handleCommand('/jobs 1', 12345);
+    const text = messages.at(-1)?.text ?? '';
+    expect(text).toContain('⏰ deploy');
+    expect(text).toContain('⚙️ manual');
+    expect(text).toContain('▶️ enabled');
+    expect(text).toContain('📄 "deploy steps"');
+    expect(text).toContain('_run:_ /jobs run deploy');
+    expect(text).toContain('_pause:_ /jobs toggle deploy');
+    expect(text).toContain('_delete:_ /jobs rm deploy');
+    expect(sent).toHaveLength(0); // nothing ran
+  });
+
+  it('/jobs detail renders cron-to-human and next fire', async () => {
+    const m = makeManager({ timezone: 'America/Argentina/Tucuman' });
+    m.create({ prompt: 'x', trigger: { kind: 'cron', expr: '0 3 * * *' }, name: 'backup' });
+    await m.handleCommand('/jobs backup', 12345);
+    const text = messages.at(-1)?.text ?? '';
+    expect(text).toContain('⚙️ daily 03:00');
+    expect(text).toContain('📅 next');
+  });
+
+  it('/jobs detail of a paused job offers resume', async () => {
+    const m = makeManager();
+    const j = m.create({ prompt: 'x', trigger: { kind: 'manual' }, name: 'j' });
+    m.toggle(j.id);
+    await m.handleCommand('/jobs j', 12345);
+    const text = messages.at(-1)?.text ?? '';
+    expect(text).toContain('⏸️ paused');
+    expect(text).toContain('_resume:_ /jobs toggle j');
+    expect(text).not.toContain('📅 next'); // paused jobs do not fire
   });
 
   it('toggles and removes jobs by ref', async () => {
@@ -523,14 +559,14 @@ describe('/jobs command', () => {
     expect(messages.at(-1)?.text).toContain('paused');
     await m.handleCommand('/jobs rm 1', 12345);
     expect(m.get(j.id)).toBeUndefined();
-    expect(messages.at(-1)?.text).toContain('removed');
+    expect(messages.at(-1)?.text).toContain('deleted');
   });
 
   it('requires a fresh /jobs list for numeric refs', async () => {
     const m = makeManager();
     m.create({ prompt: 'x', trigger: { kind: 'manual' }, name: 'j' });
     await m.handleCommand('/jobs run 1', 12345);
-    expect(messages[0]?.text).toContain('Run /jobs first');
+    expect(messages[0]?.text).toContain('run /jobs first');
   });
 
   it('ignores non-/jobs commands', async () => {

@@ -122,6 +122,130 @@ export function everyToCron(every: string): string | null {
   return `0 0 */${n} * *`;
 }
 
+/**
+ * Human rendering of simple cron expressions (operator decision in
+ * docs/command-ui-spec.md): `daily 03:00`, `weekdays 09:00`, `Sat 09:00`,
+ * `every 30m` · anything more complex falls back to the raw expr.
+ * Returns null when the expr has no simple human form.
+ */
+export function cronToHuman(expr: string): string | null {
+  const fields = expr.trim().split(/\s+/);
+  if (fields.length !== 5) return null;
+  const [min, hour, dom, mon, dow] = fields;
+  const hhmm = (h: string, m: string) => `${h.padStart(2, '0')}:${m.padStart(2, '0')}`;
+  // every N minutes: */n * * * *
+  const everyMin = /^\*\/(\d+)$/.exec(min);
+  if (everyMin && hour === '*' && dom === '*' && mon === '*' && dow === '*') {
+    return `every ${everyMin[1]}m`;
+  }
+  // every N hours: 0 */n * * *
+  const everyH = /^\*\/(\d+)$/.exec(hour);
+  if (min === '0' && everyH && dom === '*' && mon === '*' && dow === '*') {
+    return `every ${everyH[1]}h`;
+  }
+  // fixed minute+hour patterns
+  if (!/^\d+$/.test(min) || !/^\d+$/.test(hour) || dom !== '*' || mon !== '*') return null;
+  const time = hhmm(hour, min);
+  if (dow === '*') return `daily ${time}`;
+  if (dow === '1-5') return `weekdays ${time}`;
+  if (dow === '0,6' || dow === '6,0') return `weekends ${time}`;
+  if (/^\d+$/.test(dow)) {
+    const names = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    const d = Number(dow) % 7;
+    return `${names[d]} ${time}`;
+  }
+  return null;
+}
+
+/** Parse one cron field into the set of allowed values, null when unsupported. */
+function _cronField(field: string, min: number, max: number): Set<number> | null {
+  const out = new Set<number>();
+  for (const part of field.split(',')) {
+    const stepM = /^(.+)\/(\d+)$/.exec(part);
+    const base = stepM ? stepM[1] : part;
+    const step = stepM ? Number(stepM[2]) : 1;
+    let lo: number;
+    let hi: number;
+    if (base === '*') {
+      lo = min;
+      hi = max;
+    } else if (/^\d+$/.test(base)) {
+      lo = hi = Number(base);
+    } else {
+      const rangeM = /^(\d+)-(\d+)$/.exec(base);
+      if (!rangeM) return null;
+      lo = Number(rangeM[1]);
+      hi = Number(rangeM[2]);
+    }
+    if (lo < min || hi > max || lo > hi) return null;
+    for (let v = lo; v <= hi; v += step) out.add(v);
+  }
+  return out;
+}
+
+/**
+ * Next fire instant of a 5-field cron expr in system local time (node-cron
+ * schedules in local time), or null when the expr is unsupported or has no
+ * fire within a year. Minute-resolution brute force, cheap per invocation.
+ */
+export function nextCronFire(expr: string, fromMs: number): number | null {
+  const fields = expr.trim().split(/\s+/);
+  if (fields.length !== 5) return null;
+  const mins = _cronField(fields[0], 0, 59);
+  const hours = _cronField(fields[1], 0, 23);
+  const doms = _cronField(fields[2], 1, 31);
+  const mons = _cronField(fields[3], 1, 12);
+  const dowsRaw = _cronField(fields[4], 0, 7);
+  if (!mins || !hours || !doms || !mons || !dowsRaw) return null;
+  const dows = new Set([...dowsRaw].map((d) => d % 7));
+  const domRestricted = fields[2] !== '*';
+  const dowRestricted = fields[4] !== '*';
+  const start = new Date(fromMs);
+  start.setSeconds(0, 0);
+  start.setMinutes(start.getMinutes() + 1);
+  const limit = fromMs + 370 * 24 * 60 * 60 * 1000;
+  for (let ms = start.getTime(); ms < limit; ms += 60000) {
+    const d = new Date(ms);
+    if (!mons.has(d.getMonth() + 1)) continue;
+    if (!hours.has(d.getHours())) continue;
+    if (!mins.has(d.getMinutes())) continue;
+    const domHit = doms.has(d.getDate());
+    const dowHit = dows.has(d.getDay());
+    // standard cron: restricted dom+dow combine with OR
+    const dayHit = domRestricted && dowRestricted ? domHit || dowHit : domHit && dowHit;
+    if (dayHit) return ms;
+  }
+  return null;
+}
+
+/** Render the next-fire instant compactly: `today 22:41`, `Sat 09:00` or a date. */
+export function formatNextFire(ms: number, timezone?: string, nowMs = Date.now()): string {
+  const tz = timezone ?? systemTimezone();
+  const dtf = new Intl.DateTimeFormat('en-US', {
+    timeZone: tz,
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  });
+  const dayDtf = new Intl.DateTimeFormat('en-US', {
+    timeZone: tz,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  });
+  const dowDtf = new Intl.DateTimeFormat('en-US', { timeZone: tz, weekday: 'short' });
+  const dateDtf = new Intl.DateTimeFormat('en-US', {
+    timeZone: tz,
+    month: 'short',
+    day: 'numeric',
+  });
+  const time = dtf.format(new Date(ms));
+  if (dayDtf.format(new Date(ms)) === dayDtf.format(new Date(nowMs))) return `today ${time}`;
+  const dayDiff = Math.floor((ms - nowMs) / 86400000);
+  if (dayDiff < 7) return `${dowDtf.format(new Date(ms))} ${time}`;
+  return `${dateDtf.format(new Date(ms))} ${time}`;
+}
+
 // ---------------------------------------------------------------------------
 // Timezone-aware time parsing (moved from reminders.ts)
 // ---------------------------------------------------------------------------
@@ -699,15 +823,15 @@ export class JobManager {
     if (/^\d+$/.test(arg)) {
       const cached = this.lastList;
       const fresh = cached && this.now() - cached.at < JOBS_LIST_TTL_MS ? cached.jobs : null;
-      if (!fresh) return { error: 'Run /jobs first to get a numbered list.' };
+      if (!fresh) return { error: '❌ No list in context · run /jobs first' };
       const hit = fresh[Number.parseInt(arg, 10) - 1];
       if (!hit) {
-        return { error: `No job #${arg} — run /jobs to see ${fresh.length} entries.` };
+        return { error: `❌ No job #${arg} · ${fresh.length} in the last list` };
       }
       return { job: hit };
     }
     const job = this.get(arg);
-    if (!job) return { error: `Job "${arg}" not found — run /jobs to list.` };
+    if (!job) return { error: `❌ No job "${arg}" · run /jobs to list` };
     return { job };
   }
 
@@ -732,17 +856,14 @@ export class JobManager {
       case 'remove':
         return this._cmdAction(sub, rest, chatId);
       default:
-        // `/jobs <ref>` — numeric or name runs the job directly (picker UX)
+        // `/jobs <n|name>` opens the detail · running is always explicit
+        // (`/jobs run` or the ⚡ Run now button). A bare number that executes
+        // work is an accident waiting to happen.
         if (sub && !['help'].includes(sub)) {
           const resolved = this._resolveJobRef(sub);
-          if ('job' in resolved) {
-            await this.sendMessage(
-              chatId,
-              `▶ Running \`${resolved.job.name ?? resolved.job.id}\`…`
-            );
-            this.run(resolved.job.id);
-            return true;
-          }
+          if ('job' in resolved) return this._cmdDetail(resolved.job, chatId);
+          await this.sendMessage(chatId, resolved.error);
+          return true;
         }
         await this.sendMessage(chatId, this._usage());
         return true;
@@ -751,40 +872,49 @@ export class JobManager {
 
   private _usage(): string {
     return [
-      '*Jobs commands:*',
-      '/jobs — list all jobs',
-      '/jobs add `[as <name>] <when> <prompt>` — schedule or create manual',
-      '  when: `in 20m` · `every 1h` · `friday 9am` · `0 9 * * 1-5` · `manual`',
-      '/jobs run `<n|name>` — run now',
-      '/jobs toggle `<n|name>` — pause/resume',
-      '/jobs rm `<n|name>` — delete',
+      '⏰ Jobs',
+      '',
+      '/jobs · list all jobs',
+      '/jobs `<n|name>` · job detail',
+      '/jobs add `[as <name>] <when> <prompt>`',
+      '  when · `in 20m` `every 1h` `friday 9am` `0 9 * * 1-5` `manual`',
+      '/jobs run `<n|name>` · run now',
+      '/jobs toggle `<n|name>` · pause/resume',
+      '/jobs rm `<n|name>` · delete',
     ].join('\n');
+  }
+
+  /** Human schedule for a trigger: cron-to-human for simple exprs. */
+  private _scheduleLabel(job: Job): string {
+    if (job.trigger.kind === 'once')
+      return formatNextFire(Date.parse(job.trigger.at), this.timezone, this.now());
+    if (job.trigger.kind === 'manual') return 'manual';
+    return cronToHuman(job.trigger.expr) ?? `\`${job.trigger.expr}\``;
   }
 
   private async _cmdList(chatId: number | string): Promise<boolean> {
     const jobs = this.list();
     this.lastList = { jobs, at: this.now() };
     if (jobs.length === 0) {
-      await this.sendMessage(chatId, 'No jobs. Add one: /jobs add `in 20m check the oven`');
+      await this.sendMessage(chatId, '⏰ No jobs · /jobs add in 20m check the oven');
       return true;
     }
     const lines = jobs.map((j, i) => {
-      const state = j.enabled ? ' ' : '⏸';
-      const owner = j.managed === 'agent' ? ' 🤖' : '';
-      const ref = j.name ? `\`${j.name}\`` : `\`${j.id}\``;
-      let when: string;
-      if (j.trigger.kind === 'once') {
-        when = `⏰ ${formatFiresAt(j.trigger.at, this.timezone)}`;
-      } else if (j.trigger.kind === 'cron') {
-        when = `🔁 \`${j.trigger.expr}\``;
-      } else {
-        when = '⚡ manual';
-      }
-      return `${state}${i + 1}. ${ref}${owner} — ${when} — ${j.prompt.slice(0, 50)}`;
+      const owner = j.managed === 'agent' ? '🤖' : '👤';
+      const name = j.name ?? j.id;
+      const paused = j.enabled ? '' : ' ⏸';
+      return `${i + 1}. ${owner} ${name} · ${this._scheduleLabel(j)}${paused}`;
     });
     await this.sendMessage(
       chatId,
-      `*Jobs:*\n${lines.join('\n')}\n\nRun: /jobs run <n|name> · bare /jobs <n> also runs.`
+      [
+        `⏰ Jobs (${jobs.length})`,
+        '',
+        ...lines,
+        '',
+        '_open:_ /jobs 1',
+        '_add:_ /jobs add in 20m …',
+      ].join('\n')
     );
     return true;
   }
@@ -905,24 +1035,40 @@ export class JobManager {
         chatId,
         platform,
       });
+      const flat = job.prompt.replace(/\n/g, ' ');
+      const trunc = flat.length > 60 ? `${flat.slice(0, 60)}…` : flat;
       await this.sendMessage(
         chatId,
-        `✅ Job \`${job.name ?? job.id}\` added — ${this._describe(job)}`
+        `⏰ ${job.name ?? job.id} · ${this._scheduleLabel(job)}\n"${trunc}"`
       );
     } catch (err) {
-      await this.sendMessage(chatId, `Failed to add job: ${(err as Error).message}`);
+      await this.sendMessage(chatId, `❌ Failed to add job · ${(err as Error).message}`);
     }
     return true;
   }
 
-  private _describe(job: Job): string {
-    const when =
-      job.trigger.kind === 'once'
-        ? formatFiresAt(job.trigger.at, this.timezone)
-        : job.trigger.kind === 'cron'
-          ? `cron \`${job.trigger.expr}\``
-          : 'manual';
-    return `${when} — ${job.prompt.slice(0, 60)}`;
+  /** Job detail property sheet: one property per line, each led by its icon. */
+  private async _cmdDetail(job: Job, chatId: number | string): Promise<boolean> {
+    const ref = job.name ?? job.id;
+    const lines = [`⏰ ${ref}`, `⚙️ ${this._scheduleLabel(job)}`];
+    lines.push(job.enabled ? '▶️ enabled' : '⏸️ paused');
+    let nextMs: number | null = null;
+    if (job.enabled) {
+      if (job.trigger.kind === 'once') nextMs = Date.parse(job.trigger.at);
+      if (job.trigger.kind === 'cron') nextMs = nextCronFire(job.trigger.expr, this.now());
+    }
+    if (nextMs) lines.push(`📅 next ${formatNextFire(nextMs, this.timezone, this.now())}`);
+    const flat = job.prompt.replace(/\n/g, ' ');
+    const trunc = flat.length > 60 ? `${flat.slice(0, 60)}…` : flat;
+    lines.push(`📄 "${trunc}"`);
+    lines.push(
+      '',
+      `_run:_ /jobs run ${ref}`,
+      `${job.enabled ? '_pause:_' : '_resume:_'} /jobs toggle ${ref}`,
+      `_delete:_ /jobs rm ${ref}`
+    );
+    await this.sendMessage(chatId, lines.join('\n'));
+    return true;
   }
 
   private async _cmdAction(
@@ -945,20 +1091,20 @@ export class JobManager {
 
     if (action === 'run') {
       this.run(job.id);
-      await this.sendMessage(chatId, `▶ Running \`${label}\`…`);
+      await this.sendMessage(chatId, `⚡ ${label} · running`);
       return true;
     }
     if (action === 'toggle') {
       const enabled = this.toggle(job.id);
       await this.sendMessage(
         chatId,
-        `${enabled ? '▶' : '⏸'} Job \`${label}\` ${enabled ? 'resumed' : 'paused'}.`
+        `${enabled ? '▶' : '⏸'} ${label} · ${enabled ? 'resumed' : 'paused'}`
       );
       return true;
     }
     // rm / delete / remove
     this.remove(job.id);
-    await this.sendMessage(chatId, `🗑 Job \`${label}\` removed.`);
+    await this.sendMessage(chatId, `🗑 ${label} · deleted`);
     return true;
   }
 }
