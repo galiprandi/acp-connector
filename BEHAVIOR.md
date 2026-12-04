@@ -397,6 +397,7 @@
 - treats http prompts as agent input by default: no commands run, prompt reaches the agent
 
 ## Module: BridgeBot native drafts
+- composes rich drafts with native thinking and collapsible tool details
 - does not use drafts when nativeDrafts is false
 - falls back to classic streaming when the draft errors
 - omits canStop when nativeStopButton is false

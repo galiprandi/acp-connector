@@ -1242,8 +1242,13 @@ export abstract class BaseBot implements PlatformBot {
       this.draftActive = true;
       this.draftSeq += 1;
       const seq = this.draftSeq;
-      this._sendDraftToPlatform(seq, '', { canStop: this.nativeStopButton }).catch(() => {
-        if (this.draftSeq === seq) this.draftActive = false;
+      this._sendDraftToPlatform(seq, '', { canStop: this.nativeStopButton }).catch((err) => {
+        if (this.draftSeq === seq) {
+          this.draftActive = false;
+          log.warn(
+            `initial draft failed — classic streaming for this turn: ${err instanceof Error ? err.message : err}`
+          );
+        }
       });
       this._startDraftHeartbeat();
     }
@@ -1671,9 +1676,12 @@ export abstract class BaseBot implements PlatformBot {
             canStop: this.nativeStopButton,
           });
         }
-      } catch {
+      } catch (err) {
         // Draft broke mid-turn (unsupported chat, API error) — degrade to
         // classic send/edit streaming for the rest of the turn.
+        log.warn(
+          `draft degraded to classic streaming: ${err instanceof Error ? err.message : err}`
+        );
         this.draftActive = false;
         this._stopDraftHeartbeat();
       }
@@ -1742,19 +1750,36 @@ export abstract class BaseBot implements PlatformBot {
 
   /** Heartbeat keeping the native draft alive through long silent tool
    * stretches — Telegram discards drafts ~30s after the last update. */
+  private lastDraftFailureLogAt = 0;
+
+  /** Heartbeat failures are expected occasionally (flaky network); log them
+   * throttled so a dead draft is diagnosable without spamming the log. */
+  protected _logDraftFailure(where: string, err: unknown): void {
+    const now = Date.now();
+    if (now - this.lastDraftFailureLogAt < 60000) return;
+    this.lastDraftFailureLogAt = now;
+    log.warn(`draft ${where} failed: ${err instanceof Error ? err.message : err}`);
+  }
+
   protected _startDraftHeartbeat(): void {
     this._stopDraftHeartbeat();
     this.draftHeartbeatTimer = setInterval(() => {
       if (!this.draftActive || this.cancelState) return;
       if (this._supportsRichDrafts()) {
-        const rich = this._composeRichDraft() ?? { blocks: [] };
-        this._sendRichDraftToPlatform(this.draftSeq, rich, {
-          canStop: this.nativeStopButton,
-        }).catch(() => {});
+        const rich = this._composeRichDraft();
+        // Nothing composed yet — refresh with the plain empty draft, which
+        // keeps the native Thinking… alive; an empty-blocks rich message is
+        // rejected by the API and was silently killing the draft mid-turn.
+        const send = rich
+          ? this._sendRichDraftToPlatform(this.draftSeq, rich, {
+              canStop: this.nativeStopButton,
+            })
+          : this._sendDraftToPlatform(this.draftSeq, '', { canStop: this.nativeStopButton });
+        send.catch((err) => this._logDraftFailure('heartbeat', err));
       } else {
         const text = this._composeDisplay().slice(0, this.maxLen);
         this._sendDraftToPlatform(this.draftSeq, text, { canStop: this.nativeStopButton }).catch(
-          () => {}
+          (err) => this._logDraftFailure('heartbeat', err)
         );
       }
     }, 20000);

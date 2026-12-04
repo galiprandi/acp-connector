@@ -5,6 +5,12 @@ All notable changes to acp-connector will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.28.1] - 2026-12-04
+
+### Fixed
+- **Draft disappearing mid-turn during silent stretches**: the heartbeat was sending an empty-blocks rich message when nothing was composed yet, which the API rejects — every heartbeat failed silently and Telegram discarded the draft ~30s in. Empty compositions now refresh with the plain empty draft (native Thinking…), which is valid
+- **Draft failure observability**: mid-turn degradation, activation failures and heartbeat errors are now warn-logged (throttled) instead of swallowed — a dying draft is diagnosable from logs instead of user reports
+
 ## [0.28.0] - 2026-12-03
 
 ### Added
