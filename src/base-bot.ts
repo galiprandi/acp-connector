@@ -1277,14 +1277,39 @@ export abstract class BaseBot implements PlatformBot {
 
     let errorMsg: string | undefined;
     try {
-      await this.acp.prompt(promptPayload);
-
+      // session/prompt only resolves when the turn ENDS — awaiting it before
+      // reading updates meant the entire update stream was consumed in one
+      // burst after the fact and nothing ever streamed live. The drain loop
+      // starts immediately and consumes updates while the prompt is in
+      // flight; the prompt promise gates completion and error propagation.
       // biome-ignore lint/suspicious/noExplicitAny: SDK update types are complex and dynamic
       let message: any = null;
-      for (;;) {
-        message = await this.acp.nextUpdate();
-        if (message.kind === 'stop') break;
-        if (message.update) this._handleUpdate(message.update);
+      // Cancelled once the turn settles — an orphaned drain parked on a
+      // never-resolving update source would spin microtasks forever.
+      let drainActive = true;
+      const drain = (async () => {
+        for (;;) {
+          // biome-ignore lint/suspicious/noExplicitAny: SDK update types are complex and dynamic
+          const m: any = await this.acp.nextUpdate();
+          if (!drainActive) return null;
+          if (!m) {
+            await new Promise((r) => setImmediate(r));
+            continue;
+          }
+          if (m.kind === 'stop') return m;
+          if (m.update) this._handleUpdate(m.update);
+        }
+      })();
+      drain.catch(() => {}); // rejection surfaces through the race below
+      const promptPromise = this.acp.prompt(promptPayload);
+      promptPromise.catch(() => {}); // rejection surfaces through the race below
+      try {
+        message = await Promise.race([drain, promptPromise.then(() => drain)]);
+        // A rejected prompt means the agent reported failure even if updates
+        // streamed — surface it instead of swallowing the turn outcome.
+        await promptPromise;
+      } finally {
+        drainActive = false;
       }
 
       await this._flushStream();

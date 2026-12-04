@@ -106,12 +106,8 @@ export class LoopbackBot implements PlatformBot {
       { platform: 'loopback', sessionId: this.acp.sessionId ?? undefined, source: item.source }
     );
     try {
-      await this.acp.prompt(item.blocks ?? item.text);
-      for (;;) {
-        // biome-ignore lint/suspicious/noExplicitAny: SDK update types are dynamic
-        const message: any = await this.acp.nextUpdate();
-        if (message.kind === 'stop') break;
-        const update = message.update;
+      // biome-ignore lint/suspicious/noExplicitAny: SDK update types are dynamic
+      const processChunk = (update: any) => {
         if (update?.sessionUpdate === 'agent_message_chunk' && update.content?.type === 'text') {
           buffer += update.content.text;
           item.onChunk?.(update.content.text);
@@ -122,6 +118,32 @@ export class LoopbackBot implements PlatformBot {
             .map((c: { text?: string }) => c.text ?? '')
             .join('');
         }
+      };
+      // Same concurrency rule as BaseBot: session/prompt resolves at turn
+      // end, so updates must be drained while it is in flight.
+      let drainActive = true;
+      // biome-ignore lint/suspicious/noExplicitAny: SDK update types are dynamic
+      const drain = (async (): Promise<any> => {
+        for (;;) {
+          // biome-ignore lint/suspicious/noExplicitAny: SDK update types are dynamic
+          const m: any = await this.acp.nextUpdate();
+          if (!drainActive) return null;
+          if (!m) {
+            await new Promise((r) => setImmediate(r));
+            continue;
+          }
+          if (m.kind === 'stop') return m;
+          if (m.update) processChunk(m.update);
+        }
+      })();
+      drain.catch(() => {}); // rejection surfaces through the race below
+      const promptPromise = this.acp.prompt(item.blocks ?? item.text);
+      promptPromise.catch(() => {}); // rejection surfaces through the race below
+      try {
+        await Promise.race([drain, promptPromise.then(() => drain)]);
+        await promptPromise;
+      } finally {
+        drainActive = false;
       }
     } catch (err) {
       errorMsg = (err as Error).message;

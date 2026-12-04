@@ -397,9 +397,12 @@
 - treats http prompts as agent input by default: no commands run, prompt reaches the agent
 
 ## Module: BridgeBot native drafts
+- a draft API rejecting empty rich blocks never fires across a silent turn (smoke)
 - composes rich drafts with native thinking and collapsible tool details
 - does not use drafts when nativeDrafts is false
 - falls back to classic streaming when the draft errors
+- heartbeat re-sends composed rich content while the turn is open
+- heartbeat refreshes a silent turn with the plain empty draft, never empty rich blocks
 - omits canStop when nativeStopButton is false
 - persists only the clean response at turn end
 - sends an empty draft at turn start (native Thinking…)
@@ -977,3 +980,7 @@
 ## Module: e2e: outbound event webhooks
 - delivers lifecycle + prompt events with signature and routing context
 - emits bridge.stopping on shutdown
+
+## Module: telegram contract (live API)
+- sends a rich draft exactly as the connector composes it
+- sends the empty turn-start draft

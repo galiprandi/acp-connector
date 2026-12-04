@@ -5,6 +5,15 @@ All notable changes to acp-connector will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.28.3] - 2026-12-04
+
+### Fixed
+- **Streaming actually streams now** — the root bug behind drafts showing nothing until the end of the turn: `session/prompt` was awaited before the update loop started, but the prompt promise only resolves when the turn ends, so every update (thoughts, tool activity, content) was consumed in one burst after the fact. The prompt now runs concurrently while updates drain from the first millisecond. Verified end-to-end with a real-agent + real-Telegram local harness: mid-turn thought/tool/content flushes fire live for the first time
+- Same concurrency fix applied to the loopback bot
+
+### Added
+- `test/e2e/telegram-contract/` — opt-in live-API contract smoke (drafts are ephemeral, no chat residue)
+
 ## [0.28.1] - 2026-12-04
 
 ### Fixed
