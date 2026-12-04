@@ -32,11 +32,11 @@ The bridge is intentionally thin. It doesn't implement its own agent loop, model
 - 🤝 **A2A agent network** — peer discovery (LAN broadcast, shared file, registry), double opt-in pairing, `message/send` + `message/stream` (SSE), `list_remote_agents`/`send_message` MCP tools so agents can delegate on their own
 - 🛠 **`acp-tools` MCP for your agent** — `send_file`/`list_aliases` for delivering files to chats, plus a `jobs` tool for self-scheduled work
 - ⏰ **Unified jobs** — one-shot reminders, recurring schedules and named manual jobs in a single `/jobs` surface. Persisted, late-delivery safe, human time strings
+- 🌊 **Native streaming drafts** — Telegram private chats stream into an ephemeral draft: instant "Thinking…", live reasoning (🧠), tool activity and plan in collapsible blocks, native Stop button — and a clean final message. The process never pollutes chat history
 - 🤖 Works with any ACP agent (Devin, Claude Code, Codex, OpenCode, pi, Antigravity)
 - 💬 Telegram and Discord with streaming responses; headless mode for containers/test rigs
 - 🌐 Optional HTTP API — `/prompt` with webhook callbacks, bearer auth
 - 🔐 Bearer token auth, rate limiting, body size limits
-- 🧠 Agent thoughts forwarding (optional)
 - 📋 Permission requests as inline buttons
 
 ## 🚀 Installation
@@ -111,12 +111,12 @@ Any other message (including unknown `/commands` and commands the agent advertis
 
 - [Configuration reference](docs/configuration.md) — every `acp-connector.jsonc` field, HTTP API, media, voice transcription, MCP servers, jobs model, security knobs and deprecated fields.
 - [Chat commands](docs/commands.md) — full `/sessions`, `/config`, `/queue`, `/jobs`, `/time`, `/status`, `/stop`, `/help` syntax, `<when>` forms and timezone rules.
-- [Architecture](docs/architecture.md) — data flow, serialized queue, streaming edits, permissions, session persistence, `state.json` migration.
+- [Architecture](docs/architecture.md) — data flow, serialized queue, native streaming drafts, permissions, session persistence, `state.json` migration.
 - [acp-tools MCP](docs/acp-tools.md) — `send_file`, `list_aliases`, `jobs` agent tools, sender-identity prefixes and chat aliases.
 - [A2A agent network](docs/a2a.md) — peer discovery, double opt-in pairing, HMAC peer auth, registry role, headless mode.
 - [Protocol support matrix](docs/protocol.md) — supported agents and the ACP/A2A feature matrices.
 - [Deployment](docs/deployment.md) — `assistant-setup` wizard, container image, systemd/pm2, headless mode.
-- [Testing](docs/testing.md) — unit + fake-agent e2e, `BEHAVIOR.md`, the real-agent matrix (`ACP_MATRIX=1`).
+- [Testing](docs/testing.md) — unit + fake-agent e2e, `BEHAVIOR.md`, the real-agent matrix (`ACP_MATRIX=1`), live Telegram API contract smoke.
 - [Event webhooks](docs/webhooks.md) — outbound `webhooks[]` config, event catalog, payload shape and HMAC signature.
 - [Troubleshooting](docs/troubleshooting.md) — common errors, MCP loading, Telegram rate limits.
 
