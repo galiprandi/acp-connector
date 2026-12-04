@@ -1,6 +1,6 @@
 # acp-connector
 
-> Talk to your coding agent from Telegram or Discord — from your phone, from anywhere. Watch it think, work, and answer in real time.
+> Talk to your coding agent from Telegram or Discord — from your phone, tablet, or laptop, wherever you are.
 
 <div align="center">
   <p>
@@ -31,10 +31,11 @@
 
 ## ✨ Why acp-connector
 
+- 🤖 **Any ACP agent** — Devin, Claude Code, Codex, OpenCode, pi, Antigravity: if it speaks [ACP](https://agentclientprotocol.com/), it works. Swap agents by editing one config line; sessions, commands and capabilities adapt automatically
 - 🌊 **Native streaming drafts** — in Telegram private chats, responses stream into an ephemeral draft: instant feedback, live reasoning (🧠), tool activity and plan as they happen, a native Stop button — and a clean final message. The process never pollutes your chat history
-- 🤖 **Agent-agnostic** — works with any ACP agent; swap agents by editing one config line
-- 💬 **Telegram + Discord** — streaming responses on both, headless mode for containers
-- ⏰ **Jobs** — tell your agent to remind you, or schedule recurring and on-demand work in plain language
+- 💬 **Telegram + Discord** — one config, both platforms; media and voice-note transcription included; headless mode for containers and test rigs
+- 🛠 **Agent-facing tools** — the bridge injects an `acp-tools` MCP server into every session: your agent can deliver files to chats, resolve chat aliases, and schedule its own work
+- ⏰ **Unified jobs** — one-shot reminders, recurring schedules and named manual jobs, persisted and late-delivery safe
 - 🤝 **A2A agent network** *(optional)* — your agent discovers and delegates to other agents on your LAN or beyond
 - 🔐 **Self-hosted and private** — runs on your hardware; tokens and chats never leave your control
 
