@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { createTelegramTransport } from '../../../src/transport/telegram.js';
 
@@ -11,11 +11,17 @@ import { createTelegramTransport } from '../../../src/transport/telegram.js';
  * Drafts are ephemeral — the test leaves no residue in the chat.
  */
 
-const TOKEN = process.env.TG_CONTRACT_TOKEN || readFileSync('/tmp/tg-token', 'utf8').trim();
-const CHAT = Number(process.env.TG_CONTRACT_CHAT || readFileSync('/tmp/tg-chat', 'utf8').trim());
+function credential(env: string | undefined, path: string): string | null {
+  if (env) return env;
+  return existsSync(path) ? readFileSync(path, 'utf8').trim() : null;
+}
 
-describe('telegram contract (live API)', () => {
-  const transport = createTelegramTransport(TOKEN);
+const TOKEN = credential(process.env.TG_CONTRACT_TOKEN, '/tmp/tg-token');
+const CHAT_RAW = credential(process.env.TG_CONTRACT_CHAT, '/tmp/tg-chat');
+const CHAT = CHAT_RAW ? Number(CHAT_RAW) : null;
+
+describe.skipIf(!TOKEN || !CHAT)('telegram contract (live API)', () => {
+  const transport = createTelegramTransport(TOKEN as string);
 
   it('sends the empty turn-start draft', async () => {
     const [e] = await transport.sendDraft(CHAT as never, 1, '', { canStop: true });

@@ -688,6 +688,9 @@
 - returns null when there are no enabled jobs
 
 ## Module: /jobs command
+- /jobs <n|name> opens the detail sheet instead of running
+- /jobs detail of a paused job offers resume
+- /jobs detail renders cron-to-human and next fire
 - accepts explicit offsets without a timezone
 - adds a named manual job: /jobs add as deploy manual <prompt>
 - adds a raw cron job: /jobs add 0 9 * * 1-5 standup
