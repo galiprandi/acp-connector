@@ -18,10 +18,13 @@ See [`acp-connector.example.jsonc`](../acp-connector.example.jsonc) for the full
 | `restoreLastSession` | `boolean` | no | `true` | Resume the last session on startup. The bridge keeps the active session id in `.acp-connector/state.json` automatically; set `false` for manual control |
 | `sessionMode` | `string` | no | — | Initial session mode (e.g. `"bypass"` for Devin's auto-approve-all) — see [Initial session mode](commands.md#initial-session-mode) |
 | `sessionConfigPath` | `string` | no | — | Path to MCP/session config JSONC — see [MCP servers](#mcp-servers) |
-| `showThoughts` | `boolean` | no | `false` | Forward agent thoughts to chat |
+| `showThoughts` | `boolean` | no | `true` | Show agent reasoning during the turn. In Telegram private chats it rides the ephemeral draft (🧠 native thinking block) and never persists; elsewhere it streams in the live preview and is cleaned from the final message |
 | `showTools` | `boolean` | no | `true` | Show tool calls (e.g. "Read file", "Run tests") in chat. Set to `false` when only the final answer matters |
 | `showPlan` | `boolean` | no | `true` | Show agent plan/checklist in chat |
-| `streaming` | `boolean` | no | `true` | Stream responses with live message edits |
+| `streaming` | `boolean` | no | `true` | Stream responses live — native drafts in Telegram private chats, message edits elsewhere |
+| `nativeDrafts` | `boolean` | no | `true` | Use Telegram's native streaming drafts (`sendMessageDraft`) in private chats: instant "Thinking…" placeholder, ephemeral rich sections (thoughts/tools/plan in collapsible blocks), and a clean final message — the process never pollutes chat history. Groups/Discord fall back to classic send+edit automatically |
+| `nativeStopButton` | `boolean` | no | `true` | Show Telegram's native Stop button on the draft, wired into turn cancellation. `/stop` always works regardless |
+| `privateTopics` | `boolean` | no | `false` | Enable Telegram topics (sidebar threads) in private chats via `setMySettings` at startup — experimental Telegram feature for organizing conversations with the bot by theme |
 | `echoInjectedPrompts` | `boolean` | no | `true` | Echo prompts injected via jobs, HTTP or A2A into the chat with a source label (`⏰ [job]`/`[agent-job]`, `🌐 [http]`, `🔁 [a2a]`) so you can see what triggered the agent's response |
 | `permissionTimeoutMinutes` | `number` | no | `10` | Minutes before an unanswered permission request auto-cancels (`0` disables). Permissions block the agent on the bridge's RPC response — without a timeout, a permission prompt nobody clicks hangs the turn (and the busy flag) forever |
 | `cancelTimeoutSeconds` | `number` | no | `30` | Seconds to wait for the agent to honor `/stop` before the bridge restarts the agent process. `/stop` reports `⏳ Stop requested…` immediately and `⏹ Stopped.` only when the turn actually settles — escalating to a restart when the agent ignores cancellation |
