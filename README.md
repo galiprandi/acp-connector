@@ -1,14 +1,11 @@
 # acp-connector
 
-> 🔌 Thin bridge between messaging platforms and any ACP agent — and an A2A node: agents that discover each other and delegate work.
+> Talk to your coding agent from Telegram or Discord — from your phone, from anywhere. Watch it think, work, and answer in real time.
 
 <div align="center">
   <p>
     <a href="https://www.npmjs.com/package/acp-connector">
       <img src="https://img.shields.io/npm/v/acp-connector?style=for-the-badge&logo=npm&color=CB3837" alt="NPM Version"/>
-    </a>
-    <a href="https://github.com/galiprandi/acp-connector">
-      <img src="https://img.shields.io/github/stars/galiprandi/acp-connector?style=for-the-badge&logo=github&color=181717" alt="GitHub Stars"/>
     </a>
     <a href="https://github.com/galiprandi/acp-connector/actions">
       <img src="https://img.shields.io/github/actions/workflow/status/galiprandi/acp-connector/ci.yml?style=for-the-badge&logo=githubactions&color=2088FF" alt="CI Status"/>
@@ -19,54 +16,32 @@
   </p>
 </div>
 
-## 🧠 Overview
+**acp-connector** is a thin, self-hosted bridge: it launches any [ACP](https://agentclientprotocol.com/) coding agent (Devin, Claude Code, Codex, OpenCode, pi, Antigravity) on your machine and connects it to a Telegram or Discord bot you control. Your messages go in, the agent's work streams back live — and when the answer is ready, all the process noise disappears, leaving one clean message.
 
-**acp-connector** does two jobs:
+<table>
+  <tr>
+    <td width="50%" align="center"><img src="docs/assets/streaming-thinking.jpg" alt="Telegram draft showing the typing placeholder while the agent works"/></td>
+    <td width="50%" align="center"><img src="docs/assets/streaming-live.jpg" alt="Telegram draft streaming the agent's live reasoning mid-task"/></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Instant feedback while the agent starts working</sub></td>
+    <td align="center"><sub>Live reasoning streaming into the same ephemeral draft</sub></td>
+  </tr>
+</table>
 
-1. **Platform bridge**: connects [Agent Client Protocol](https://agentclientprotocol.com/) (ACP) coding agents to Telegram and Discord — forwards your messages to the agent and streams responses back.
-2. **A2A node**: when `a2a.enabled`, the bridge joins an [A2A](https://a2a-protocol.org/) agent network — your agent gets discovered by other agents, and can discover and delegate to them.
+## ✨ Why acp-connector
 
-The bridge is intentionally thin. It doesn't implement its own agent loop, model provider, or tool ecosystem. It launches your agent, passes prompts through, relays responses back, and exposes a standard A2A surface. That's it.
+- 🌊 **Native streaming drafts** — in Telegram private chats, responses stream into an ephemeral draft: instant feedback, live reasoning (🧠), tool activity and plan as they happen, a native Stop button — and a clean final message. The process never pollutes your chat history
+- 🤖 **Agent-agnostic** — works with any ACP agent; swap agents by editing one config line
+- 💬 **Telegram + Discord** — streaming responses on both, headless mode for containers
+- ⏰ **Jobs** — tell your agent to remind you, or schedule recurring and on-demand work in plain language
+- 🤝 **A2A agent network** *(optional)* — your agent discovers and delegates to other agents on your LAN or beyond
+- 🔐 **Self-hosted and private** — runs on your hardware; tokens and chats never leave your control
 
-**Key features:**
-- 🤝 **A2A agent network** — peer discovery (LAN broadcast, shared file, registry), double opt-in pairing, `message/send` + `message/stream` (SSE), `list_remote_agents`/`send_message` MCP tools so agents can delegate on their own
-- 🛠 **`acp-tools` MCP for your agent** — `send_file`/`list_aliases` for delivering files to chats, plus a `jobs` tool for self-scheduled work
-- ⏰ **Unified jobs** — one-shot reminders, recurring schedules and named manual jobs in a single `/jobs` surface. Persisted, late-delivery safe, human time strings
-- 🌊 **Native streaming drafts** — Telegram private chats stream into an ephemeral draft: instant "Thinking…", live reasoning (🧠), tool activity and plan in collapsible blocks, native Stop button — and a clean final message. The process never pollutes chat history
-- 🤖 Works with any ACP agent (Devin, Claude Code, Codex, OpenCode, pi, Antigravity)
-- 💬 Telegram and Discord with streaming responses; headless mode for containers/test rigs
-- 🌐 Optional HTTP API — `/prompt` with webhook callbacks, bearer auth
-- 🔐 Bearer token auth, rate limiting, body size limits
-- 📋 Permission requests as inline buttons
-
-## 🚀 Installation
-
-```bash
-# Run directly with npx (no install needed)
-npx acp-connector setup
-
-# Or install globally
-npm install -g acp-connector
-# or
-pnpm add -g acp-connector
-# or
-yarn global add acp-connector
-```
-
-Then start the bridge:
+## 🚀 Quick start
 
 ```bash
-acp-connector
-```
-
-Check the installed version with `acp-connector --version` (or `-v`).
-
-For other install paths — the `assistant-setup` single-file wizard, the all-in-one container image, systemd/pm2 units and headless mode — see [docs/deployment.md](docs/deployment.md).
-
-## ⚡ Quick start
-
-```bash
-# 1. Create a Telegram bot via @BotFather, get the token
+# 1. Create a Telegram bot via @BotFather and copy the token
 # 2. Run the setup wizard
 npx acp-connector setup
 
@@ -74,9 +49,9 @@ npx acp-connector setup
 npx acp-connector
 ```
 
-Send a message to your bot on Telegram. Your agent will respond. That's it.
+Send a message to your bot on Telegram. Your agent answers. That's it.
 
-A minimal `acp-connector.jsonc` looks like:
+The wizard writes a minimal `acp-connector.jsonc`:
 
 ```jsonc
 {
@@ -87,25 +62,25 @@ A minimal `acp-connector.jsonc` looks like:
 }
 ```
 
-See [docs/configuration.md](docs/configuration.md) for the full option reference and [`acp-connector.example.jsonc`](acp-connector.example.jsonc) for every field.
+Prefer a global install (`npm install -g acp-connector`), a container image, systemd/pm2 units, or the single-file `assistant-setup` wizard? See [docs/deployment.md](docs/deployment.md). Every config field is documented in [docs/configuration.md](docs/configuration.md) and [`acp-connector.example.jsonc`](acp-connector.example.jsonc).
 
 ## 💬 Commands
 
-The bridge intercepts these commands before forwarding to the agent; both Telegram and Discord support them. Full syntax in [docs/commands.md](docs/commands.md).
+Control everything from the chat itself — no need to SSH into the host:
 
 | Command | Description |
 |---|---|
 | `/stop` | Cancel the current task and clear the pending queue |
 | `/queue` | List pending prompts (`/queue rm <n>`, `/queue clear`) |
 | `/status` | Bridge/agent/session/queue/jobs status summary |
-| `/time` | Show host zone, configured `timezone`, and UTC |
 | `/sessions` | List/switch/delete agent sessions (`new`, `<n\|id>`, `rm`) |
 | `/config` | List/set agent config options (model, mode, thought level) |
 | `/jobs` | List/add/run/toggle/remove scheduled and manual jobs |
+| `/time` | Show host zone, configured `timezone`, and UTC |
 | `/a2a` | A2A network status, pairing and peer management |
 | `/start`, `/help` | Welcome message with command list |
 
-Any other message (including unknown `/commands` and commands the agent advertises) is forwarded directly to the agent.
+Anything else — including unknown `/commands` — goes straight to the agent. Full syntax in [docs/commands.md](docs/commands.md).
 
 ## 📚 Documentation
 
@@ -122,14 +97,8 @@ Any other message (including unknown `/commands` and commands the agent advertis
 
 ## 🤝 Contributing
 
-See [AGENTS.md](AGENTS.md) for development setup, commit conventions, and release process.
-
-- **Development**: `pnpm start` (run), `pnpm build`, `pnpm typecheck`, `pnpm lint` / `pnpm lint:fix`
-- **Tests**: `pnpm test` (unit + fake-agent e2e), `ACP_MATRIX=1 pnpm test:matrix` (real-agent matrix) — details in [docs/testing.md](docs/testing.md)
-- **Commits**: [Conventional Commits](https://www.conventionalcommits.org/) enforced by commitlint
-- **Linting**: [Biome](https://biomejs.dev/)
-- **PRs**: CI runs lint + tests + commitlint on every PR
+Contributions welcome. See [AGENTS.md](AGENTS.md) for development setup, commit conventions, and the release process — and `pnpm test` / `pnpm lint` before opening a PR.
 
 ## 📄 License
 
-[MIT](LICENSE)
+[MIT](LICENSE) — use it, fork it, ship your own agent bot.
