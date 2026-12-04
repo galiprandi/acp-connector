@@ -191,7 +191,7 @@ function _cronField(field: string, min: number, max: number): Set<number> | null
  * schedules in local time), or null when the expr is unsupported or has no
  * fire within a year. Minute-resolution brute force, cheap per invocation.
  */
-export function nextCronFire(expr: string, fromMs: number): number | null {
+export function nextCronFire(expr: string, fromMs: number, timezone?: string): number | null {
   const fields = expr.trim().split(/\s+/);
   if (fields.length !== 5) return null;
   const mins = _cronField(fields[0], 0, 59);
@@ -203,17 +203,32 @@ export function nextCronFire(expr: string, fromMs: number): number | null {
   const dows = new Set([...dowsRaw].map((d) => d % 7));
   const domRestricted = fields[2] !== '*';
   const dowRestricted = fields[4] !== '*';
-  const start = new Date(fromMs);
-  start.setSeconds(0, 0);
-  start.setMinutes(start.getMinutes() + 1);
+  // Match wall-clock fields in the job's timezone (config.timezone, falling
+  // back to the system zone) — the same zone node-cron schedules in.
+  const tz = timezone ?? systemTimezone();
+  const dtf = _dtf(tz);
+  const wdDtf = new Intl.DateTimeFormat('en-US', { timeZone: tz, weekday: 'short' });
+  const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const wall = (ms: number) => {
+    const parts = dtf.formatToParts(new Date(ms));
+    const get = (type: string) => Number(parts.find((p) => p.type === type)?.value ?? 0);
+    return {
+      min: get('minute'),
+      hour: get('hour') % 24,
+      dom: get('day'),
+      mon: get('month'),
+      dow: days.indexOf(wdDtf.format(new Date(ms))),
+    };
+  };
+  const start = fromMs + 60000 - (fromMs % 60000);
   const limit = fromMs + 370 * 24 * 60 * 60 * 1000;
-  for (let ms = start.getTime(); ms < limit; ms += 60000) {
-    const d = new Date(ms);
-    if (!mons.has(d.getMonth() + 1)) continue;
-    if (!hours.has(d.getHours())) continue;
-    if (!mins.has(d.getMinutes())) continue;
-    const domHit = doms.has(d.getDate());
-    const dowHit = dows.has(d.getDay());
+  for (let ms = start; ms < limit; ms += 60000) {
+    const w = wall(ms);
+    if (!mons.has(w.mon)) continue;
+    if (!hours.has(w.hour)) continue;
+    if (!mins.has(w.min)) continue;
+    const domHit = doms.has(w.dom);
+    const dowHit = dows.has(w.dow);
     // standard cron: restricted dom+dow combine with OR
     const dayHit = domRestricted && dowRestricted ? domHit || dowHit : domHit && dowHit;
     if (dayHit) return ms;
@@ -779,10 +794,18 @@ export class JobManager {
         log.warn(`⚙️ job ${job.id} invalid cron expr: ${job.trigger.expr}`);
         return;
       }
-      const task = cron.schedule(job.trigger.expr, () => {
-        log.info(`⚙️ job ${job.id}${job.name ? ` (${job.name})` : ''} fired`);
-        this._deliver(job);
-      });
+      // Cron exprs mean the operator's timezone (config.timezone) — a
+      // `0 9 * * 1-5` job is 9am for the user, not 9am in whatever zone
+      // the host runs in. Without a configured timezone the expr keeps
+      // the legacy system-zone interpretation.
+      const task = cron.schedule(
+        job.trigger.expr,
+        () => {
+          log.info(`⚙️ job ${job.id}${job.name ? ` (${job.name})` : ''} fired`);
+          this._deliver(job);
+        },
+        this.timezone ? { timezone: this.timezone } : undefined
+      );
       this.cronTasks.set(job.id, { task, job });
       return;
     }
@@ -950,7 +973,8 @@ export class JobManager {
     let nextMs: number | null = null;
     if (job.enabled) {
       if (job.trigger.kind === 'once') nextMs = Date.parse(job.trigger.at);
-      if (job.trigger.kind === 'cron') nextMs = nextCronFire(job.trigger.expr, this.now());
+      if (job.trigger.kind === 'cron')
+        nextMs = nextCronFire(job.trigger.expr, this.now(), this.timezone);
     }
     if (nextMs) lines.push(`📅 next ${formatNextFire(nextMs, this.timezone, this.now())}`);
     const flat = job.prompt.replace(/\n/g, ' ');

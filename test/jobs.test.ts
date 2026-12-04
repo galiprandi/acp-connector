@@ -9,6 +9,7 @@ import {
   JobManager,
   MAX_AGENT_JOBS,
   needsExplicitTimezone,
+  nextCronFire,
   parseWhenTime,
 } from '../src/jobs.js';
 import { StateStore } from '../src/state.js';
@@ -410,6 +411,35 @@ describe('JobManager.summary', () => {
     expect(out).toContain('1 cron');
     expect(out).toContain('1 manual');
     expect(out).toContain('next "soon" in 1h');
+  });
+});
+
+describe('cron timezone semantics', () => {
+  const TUCUMAN = 'America/Argentina/Tucuman'; // UTC-3, no DST
+
+  it('matches wall-clock fields in the job timezone, not the host zone', () => {
+    // nowMs fixed: 2026-11-17T15:00Z = 12:00 in Tucuman. A daily 9am job
+    // already fired today in Tucuman, so the next fire is Nov 18 09:00
+    // local = 12:00Z — independent of the host machine zone.
+    const ms = nextCronFire('0 9 * * *', nowMs, TUCUMAN);
+    expect(ms).toBe(Date.parse('2026-11-18T12:00:00.000Z'));
+  });
+
+  it('shifts weekday patterns correctly across the week boundary', () => {
+    // weekdays 11:45 Tucuman — Mon Nov 17 12:00 local, already fired →
+    // Tue Nov 18 11:45 local = 14:45Z.
+    const ms = nextCronFire('45 11 * * 1-5', nowMs, TUCUMAN);
+    expect(ms).toBe(Date.parse('2026-11-18T14:45:00.000Z'));
+  });
+
+  it('detail renders the schedule and next fire consistently in operator time', () => {
+    const m = makeManager({ timezone: TUCUMAN });
+    const j = m.create({ prompt: 'p', trigger: { kind: 'cron', expr: '0 9 * * *' }, name: 'd' });
+    const { text } = m.renderDetail(j);
+    // `0 9` means 9am operator time — both lines agree in that zone
+    expect(text).toContain('⚙️ daily 09:00');
+    expect(text).toMatch(/📅 next .+09:00/);
+    expect(text).not.toContain('UTC');
   });
 });
 

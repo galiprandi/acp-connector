@@ -280,7 +280,14 @@ export abstract class BaseBot implements PlatformBot {
       return;
     }
     if (keyboard && this._supportsButtons()) {
-      await this._sendButtons(chatId, text, keyboard);
+      const chunks = this._chunkText(text);
+      let replyToId: number | string | undefined;
+      for (const chunk of chunks.slice(0, -1)) {
+        const sent = await this._sendPlatformMessage(chatId, chunk, replyToId);
+        replyToId = sent?.messageId ?? replyToId;
+      }
+      const last = chunks.at(-1);
+      if (last !== undefined) await this._sendButtons(chatId, last, keyboard);
       return;
     }
     const chunks = this._chunkText(text);
@@ -1108,7 +1115,8 @@ export abstract class BaseBot implements PlatformBot {
       await this._sendButtons(channelId, ...this._pickerButtonArgs(option, icon, all));
       return;
     }
-    await this.sendMessage(channelId, this._renderConfigPicker(option, icon, rows, filter));
+    const back: Keyboard = [[{ text: '◀ Back', callback_data: 'ui:cb' }]];
+    await this.sendMessage(channelId, this._renderConfigPicker(option, icon, rows, filter), back);
   }
 
   /** Interactive picker as a [text, keyboard] pair — shared by send and edit paths. */
@@ -1196,7 +1204,9 @@ export abstract class BaseBot implements PlatformBot {
       } else {
         // > 6 values: the picker is a numbered text list — send it as a
         // new message so the compact menu stays put.
-        await this.sendMessage(chatId, this._renderConfigPicker(option, icon));
+        await this.sendMessage(chatId, this._renderConfigPicker(option, icon), [
+          [{ text: '◀ Back', callback_data: 'ui:cb' }],
+        ]);
       }
       return;
     }

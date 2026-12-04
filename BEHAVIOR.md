@@ -419,6 +419,11 @@
 - tapping a picker value sets it and edits the message to the confirmation
 - unauthorized users in groups cannot tap ui buttons
 
+## Module: /stop transient drafts
+- falls back to a message when the draft send fails
+- stop requested rides the native draft when the platform has one
+- without drafts the transient note is a plain message
+
 ## Module: jobs api — create
 - creates cron jobs from "every" and "expr"
 - creates manual jobs that require a name
