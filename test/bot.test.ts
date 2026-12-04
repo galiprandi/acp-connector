@@ -899,14 +899,14 @@ describe('BridgeBot', () => {
     });
   });
 
-  it('/config mode lists modes as a synthetic option', async () => {
+  it('/config mode lists modes as a synthetic picker', async () => {
     const { bot } = createBot();
     await bot.start();
     const handler = onMessage;
     await handler({ chat: { id: 123 }, text: '/config mode' });
     expect(mockT.send).toHaveBeenCalledWith(
       123,
-      '*`mode`* (Mode)\n▶ 1. Default\n  2. Bypass — Auto-approve all tool calls\n\nSet with /config mode <n> or <value>.',
+      '🧭 Mode (2)\n\n1. Default ✓\n2. Bypass\n\n_set:_ /config mode 2',
       { parseMode: 'Markdown' }
     );
   });
@@ -918,27 +918,39 @@ describe('BridgeBot', () => {
     await handler({ chat: { id: 123 }, text: '/config mode bypass' });
     expect(acp.setSessionMode).toHaveBeenCalledWith('bypass');
     expect(acp.setConfigOption).not.toHaveBeenCalled();
-    expect(mockT.send).toHaveBeenCalledWith(123, '⚙️ `mode` set to: `bypass`', {
+    expect(mockT.send).toHaveBeenCalledWith(123, '🧭 mode → Bypass', {
       parseMode: 'Markdown',
     });
   });
 
-  it('/config mode <n> switches mode by index', async () => {
+  it('/config mode <n> switches mode by index against the last shown list', async () => {
     const { bot, acp } = createBot();
     await bot.start();
     const handler = onMessage;
+    await handler({ chat: { id: 123 }, text: '/config mode' });
     await handler({ chat: { id: 123 }, text: '/config mode 2' });
     expect(acp.setSessionMode).toHaveBeenCalledWith('bypass');
   });
 
-  it('/config mode <unknown> sends available values', async () => {
+  it('/config mode <n> without a shown list asks for one', async () => {
+    const { bot, acp } = createBot();
+    await bot.start();
+    const handler = onMessage;
+    await handler({ chat: { id: 123 }, text: '/config mode 2' });
+    expect(acp.setSessionMode).not.toHaveBeenCalled();
+    expect(mockT.send).toHaveBeenCalledWith(123, '❌ No list in context · run /config mode first', {
+      parseMode: 'Markdown',
+    });
+  });
+
+  it('/config mode <unknown> reports no match', async () => {
     const { bot } = createBot();
     await bot.start();
     const handler = onMessage;
     await handler({ chat: { id: 123 }, text: '/config mode unknown' });
     expect(mockT.send).toHaveBeenCalledWith(
       123,
-      expect.stringContaining('Unknown value `unknown`. Available: default, bypass'),
+      '❌ No match "unknown" · 2 options, try another filter',
       { parseMode: 'Markdown' }
     );
   });
@@ -949,7 +961,7 @@ describe('BridgeBot', () => {
     await bot.start();
     const handler = onMessage;
     await handler({ chat: { id: 123 }, text: '/config mode' });
-    expect(mockT.send).toHaveBeenCalledWith(123, expect.stringContaining('Unknown option `mode`'), {
+    expect(mockT.send).toHaveBeenCalledWith(123, '❌ Unknown option "mode" · try /config', {
       parseMode: 'Markdown',
     });
   });
@@ -960,7 +972,7 @@ describe('BridgeBot', () => {
     acp.setSessionMode.mockRejectedValueOnce(new Error('agent rejected'));
     const handler = onMessage;
     await handler({ chat: { id: 123 }, text: '/config mode bypass' });
-    expect(mockT.send).toHaveBeenCalledWith(123, 'Failed to set option: agent rejected', {
+    expect(mockT.send).toHaveBeenCalledWith(123, '❌ Failed to set mode · agent rejected', {
       parseMode: 'Markdown',
     });
   });
@@ -985,20 +997,16 @@ describe('BridgeBot', () => {
     expect(acp.setSessionMode).not.toHaveBeenCalled();
   });
 
-  it('/config lists all config options with current values', async () => {
+  it('/config lists all config options with semantic icons and display values', async () => {
     const { bot } = createBot();
     await bot.start();
     const handler = onMessage;
     await handler({ chat: { id: 123 }, text: '/config' });
-    expect(mockT.send).toHaveBeenCalledWith(123, expect.stringContaining('*Config options:*'), {
-      parseMode: 'Markdown',
-    });
-    expect(mockT.send).toHaveBeenCalledWith(123, expect.stringContaining('`model`'), {
-      parseMode: 'Markdown',
-    });
-    expect(mockT.send).toHaveBeenCalledWith(123, expect.stringContaining('`model-a`'), {
-      parseMode: 'Markdown',
-    });
+    const text = mockT.send.mock.calls[0][1] as string;
+    expect(text).toContain('⚙️ Config');
+    expect(text).toContain('🧠 `model` · Model A');
+    expect(text).toContain('🧭 `mode` · Default');
+    expect(text).toContain('_set:_ /config model 2');
   });
 
   it('/config <id> lists the option values numbered with current marker', async () => {
@@ -1008,7 +1016,7 @@ describe('BridgeBot', () => {
     await handler({ chat: { id: 123 }, text: '/config model' });
     expect(mockT.send).toHaveBeenCalledWith(
       123,
-      '*`model`* (Model)\n▶ 1. Model A\n  2. Model B — Fast\n\nSet with /config model <n> or <value>.',
+      '🧠 Model (2)\n\n1. Model A ✓\n2. Model B\n\n_set:_ /config model 2',
       { parseMode: 'Markdown' }
     );
   });
@@ -1017,73 +1025,63 @@ describe('BridgeBot', () => {
     const { bot, acp } = createBot();
     await bot.start();
     const handler = onMessage;
+    await handler({ chat: { id: 123 }, text: '/config model' });
     await handler({ chat: { id: 123 }, text: '/config model 2' });
     expect(acp.setConfigOption).toHaveBeenCalledWith('model', 'model-b');
-  });
-
-  it('/config model <n> sets the model by list index', async () => {
-    const { bot, acp } = createBot();
-    await bot.start();
-    const handler = onMessage;
-    await handler({ chat: { id: 123 }, text: '/config model 1' });
-    expect(acp.setConfigOption).toHaveBeenCalledWith('model', 'model-a');
+    expect(mockT.send).toHaveBeenCalledWith(123, '🧠 model → Model B', {
+      parseMode: 'Markdown',
+    });
   });
 
   it('/config <id> <n> out of range reports the list size', async () => {
     const { bot, acp } = createBot();
     await bot.start();
     const handler = onMessage;
+    await handler({ chat: { id: 123 }, text: '/config model' });
     await handler({ chat: { id: 123 }, text: '/config model 9' });
     expect(acp.setConfigOption).not.toHaveBeenCalled();
-    expect(mockT.send).toHaveBeenCalledWith(
-      123,
-      'No option #9 — run /config model to see 2 entries.',
-      { parseMode: 'Markdown' }
-    );
+    expect(mockT.send).toHaveBeenCalledWith(123, '❌ No option #9 · 2 in the last list', {
+      parseMode: 'Markdown',
+    });
   });
 
-  it('/config <id> <value> sets the option', async () => {
+  it('/config <id> <value> sets the option by exact value', async () => {
     const { bot, acp } = createBot();
     await bot.start();
     const handler = onMessage;
     await handler({ chat: { id: 123 }, text: '/config model model-b' });
     expect(acp.setConfigOption).toHaveBeenCalledWith('model', 'model-b');
-    expect(mockT.send).toHaveBeenCalledWith(123, '⚙️ `model` set to: `model-b`', {
+    expect(mockT.send).toHaveBeenCalledWith(123, '🧠 model → Model B', {
       parseMode: 'Markdown',
     });
   });
 
-  it('/config model <value> sets the model', async () => {
+  it('/config <id> <filter> with a single match applies it directly', async () => {
     const { bot, acp } = createBot();
     await bot.start();
     const handler = onMessage;
-    await handler({ chat: { id: 123 }, text: '/config model model-b' });
+    await handler({ chat: { id: 123 }, text: '/config model odel-b' });
     expect(acp.setConfigOption).toHaveBeenCalledWith('model', 'model-b');
-  });
-
-  it('/config model without value lists model options', async () => {
-    const { bot } = createBot();
-    await bot.start();
-    const handler = onMessage;
-    await handler({ chat: { id: 123 }, text: '/config model' });
-    expect(mockT.send).toHaveBeenCalledWith(123, expect.stringContaining('2. Model B — Fast'), {
+    expect(mockT.send).toHaveBeenCalledWith(123, '🧠 model → Model B', {
       parseMode: 'Markdown',
     });
   });
 
-  it('/config <unknown> sends available option ids', async () => {
-    const { bot } = createBot();
+  it('/config <id> <filter> with multiple matches lists them and numbers pick from it', async () => {
+    const { bot, acp } = createBot();
     await bot.start();
     const handler = onMessage;
-    await handler({ chat: { id: 123 }, text: '/config nope' });
+    await handler({ chat: { id: 123 }, text: '/config model model' });
     expect(mockT.send).toHaveBeenCalledWith(
       123,
-      expect.stringContaining('Unknown option `nope`. Available: model, verbose, mode'),
+      '🧠 Model "model" (2)\n\n1. Model A ✓\n2. Model B\n\n_set:_ /config model 2',
       { parseMode: 'Markdown' }
     );
+    await handler({ chat: { id: 123 }, text: '/config model 2' });
+    expect(acp.setConfigOption).toHaveBeenCalledWith('model', 'model-b');
   });
 
-  it('/config <id> <unknown value> sends available values', async () => {
+  it('/config <id> <filter> with no match reports the total', async () => {
     const { bot, acp } = createBot();
     await bot.start();
     const handler = onMessage;
@@ -1091,9 +1089,19 @@ describe('BridgeBot', () => {
     expect(acp.setConfigOption).not.toHaveBeenCalled();
     expect(mockT.send).toHaveBeenCalledWith(
       123,
-      expect.stringContaining('Unknown value `nope`. Available: model-a, model-b'),
+      '❌ No match "nope" · 2 options, try another filter',
       { parseMode: 'Markdown' }
     );
+  });
+
+  it('/config <unknown> reports the unknown option', async () => {
+    const { bot } = createBot();
+    await bot.start();
+    const handler = onMessage;
+    await handler({ chat: { id: 123 }, text: '/config nope' });
+    expect(mockT.send).toHaveBeenCalledWith(123, '❌ Unknown option "nope" · try /config', {
+      parseMode: 'Markdown',
+    });
   });
 
   it('/config <boolean> true sets a boolean option', async () => {
@@ -1112,7 +1120,7 @@ describe('BridgeBot', () => {
     expect(acp.setConfigOption).not.toHaveBeenCalled();
     expect(mockT.send).toHaveBeenCalledWith(
       123,
-      'Option `verbose` is boolean. Use: true or false',
+      '❌ Option "verbose" is boolean · /config verbose true|false',
       { parseMode: 'Markdown' }
     );
   });
@@ -1124,7 +1132,7 @@ describe('BridgeBot', () => {
     await bot.start();
     const handler = onMessage;
     await handler({ chat: { id: 123 }, text: '/config' });
-    expect(mockT.send).toHaveBeenCalledWith(123, 'No config options reported by the agent.', {
+    expect(mockT.send).toHaveBeenCalledWith(123, '⚙️ No config options reported by the agent', {
       parseMode: 'Markdown',
     });
   });
@@ -1135,7 +1143,7 @@ describe('BridgeBot', () => {
     acp.setConfigOption.mockRejectedValueOnce(new Error('agent rejected'));
     const handler = onMessage;
     await handler({ chat: { id: 123 }, text: '/config model model-b' });
-    expect(mockT.send).toHaveBeenCalledWith(123, 'Failed to set option: agent rejected', {
+    expect(mockT.send).toHaveBeenCalledWith(123, '❌ Failed to set model · agent rejected', {
       parseMode: 'Markdown',
     });
   });
@@ -2104,8 +2112,8 @@ describe('/queue and /status', () => {
     // model line — brain emoji, configOptions category=model value
     const model = lines.find((l) => l.startsWith('🧠'));
     expect(model).toBeDefined();
-    expect(model).toContain('model-a');
-    expect(model).toContain('default'); // mode
+    expect(model).toContain('Model A');
+    expect(model).toContain('Default'); // mode
     // agent line — robot emoji, agentInfo title + version, protocol, pid
     const agent = lines.find((l) => l.startsWith('🤖'));
     expect(agent).toContain('Devin Agent 3000.15.14');
@@ -2115,8 +2123,8 @@ describe('/queue and /status', () => {
     const mem = lines.find((l) => l.startsWith('💾'));
     expect(mem).toMatch(/heap \d+MB \/ rss \d+MB · restarts 2/);
     // session line
-    const session = lines.find((l) => l.startsWith('🆔'));
-    expect(session).toContain('test-session-id');
+    const session = lines.find((l) => l.startsWith('💬'));
+    expect(session).toContain('test-ses'); // no title: first 8 chars of the id
     // one emoji per line, at the start
     for (const l of lines) {
       expect(l).toMatch(/^[\u{1F100}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}]/u);
@@ -2171,11 +2179,11 @@ describe('/queue and /status', () => {
       (c) => typeof c[1] === 'string' && c[1].includes('acp-connector')
     );
     const lines = (call[1] as string).split('\n');
-    // no model config at all — mode alone still renders from modes
-    const model = lines.find((l) => l.startsWith('🧠'));
-    expect(model).toBeDefined();
-    expect(model).toContain('default');
-    expect(model).not.toContain('model-a');
+    // no model config at all — mode alone renders with its own icon
+    expect(lines.find((l) => l.startsWith('🧠'))).toBeUndefined();
+    const mode = lines.find((l) => l.startsWith('🧭'));
+    expect(mode).toBeDefined();
+    expect(mode).toContain('Default');
     // agent line degrades to protocol + pid without name/version
     const agent = lines.find((l) => l.startsWith('🤖'));
     expect(agent).toContain('ACP v1');
@@ -2225,9 +2233,9 @@ describe('/queue and /status', () => {
     const call = mockT.send.mock.calls.find(
       (c) => typeof c[1] === 'string' && c[1].includes('acp-connector')
     );
-    const session = (call[1] as string).split('\n').find((l) => l.startsWith('🆔'));
-    expect(session).toContain('s1');
-    expect(session).toContain('"Session 1"');
+    const session = (call[1] as string).split('\n').find((l) => l.startsWith('💬'));
+    expect(session).toContain('Session 1');
+    expect(session).not.toContain('s1');
     expect(session).toContain('active 12m ago');
   });
 
@@ -2255,9 +2263,9 @@ describe('/queue and /status', () => {
     await bot.start();
     const handler = onMessage;
     await handler({ chat: { id: 123 }, message_id: 1, text: '/status' });
-    const call = mockT.send.mock.calls.find((c) => typeof c[1] === 'string' && c[1].includes('🆔'));
-    expect(call[1]).toContain('s1');
-    expect(call[1]).toContain('"Session 1"');
+    const call = mockT.send.mock.calls.find((c) => typeof c[1] === 'string' && c[1].includes('💬'));
+    expect(call[1]).toContain('Session 1');
+    expect(call[1]).not.toContain('"');
   });
 
   it('/status still answers when session/list is unsupported', async () => {
@@ -2266,8 +2274,8 @@ describe('/queue and /status', () => {
     await bot.start();
     const handler = onMessage;
     await handler({ chat: { id: 123 }, message_id: 1, text: '/status' });
-    const call = mockT.send.mock.calls.find((c) => typeof c[1] === 'string' && c[1].includes('🆔'));
-    expect(call[1]).toContain('test-session-id');
+    const call = mockT.send.mock.calls.find((c) => typeof c[1] === 'string' && c[1].includes('💬'));
+    expect(call[1]).toContain('test-ses');
     expect(call[1]).not.toContain('Session 1');
   });
 

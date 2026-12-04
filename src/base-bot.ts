@@ -13,6 +13,14 @@ import { systemTimezone } from './jobs.js';
 import { log } from './logger.js';
 import type { MediaHandler } from './media.js';
 import type { TransportHealth } from './transport/types.js';
+import {
+  errorLine,
+  filterRows,
+  footerLine,
+  optionIcon,
+  type PickerRow,
+  renderPickerList,
+} from './ui.js';
 import type { WebhookEmitter } from './webhooks.js';
 
 const STREAM_BATCH_MS = 800;
@@ -692,8 +700,10 @@ export abstract class BaseBot implements PlatformBot {
     }
     const entry = sessions?.find((s) => s.sessionId === id);
     const title = entry?.title?.trim();
-    const parts = [id];
-    if (title) parts.push(`"${title}"`);
+    // Title-first: on a phone the title IS the session; the raw id is the
+    // fallback when the agent lists none. Titles truncate at 32 chars.
+    const label = title ? (title.length > 32 ? `${title.slice(0, 32)}…` : title) : id.slice(0, 8);
+    const parts = [label];
     if (entry?.updatedAt) {
       const age = this._formatSessionAge(entry.updatedAt);
       if (age) parts.push(`active ${age}`);
@@ -728,25 +738,32 @@ export abstract class BaseBot implements PlatformBot {
 
     // Model line — configOptions matched by category with well-known id
     // fallbacks (agents name them differently: effort/thought_level/
-    // reasoning_effort are all the same knob).
+    // reasoning_effort are all the same knob). Values render as display
+    // names with their semantic icon: 🧠 SWE-2.1 · 🧭 Code · 💭 Medium
     const opts = this.acp.configOptions ?? [];
-    const pick = (cat: string, ids: string[]): string | null => {
-      const hit = opts.find(
-        (o) => (o as { category?: string }).category === cat || ids.includes(o.id)
-      );
-      const v = hit?.currentValue;
-      return v === undefined || v === null ? null : String(v);
+    const pickOpt = (cat: string, ids: string[]) =>
+      opts.find((o) => (o as { category?: string }).category === cat || ids.includes(o.id));
+    const displayOf = (o: SessionConfigOption | undefined): string | null => {
+      if (!o) return null;
+      if (o.type === 'boolean') return String(o.currentValue);
+      const match = this._configSelectOptions(o).find((x) => x.value === o.currentValue);
+      return match ? match.name : o.currentValue == null ? null : String(o.currentValue);
     };
-    const model = pick('model', ['model']);
-    const mode = pick('mode', ['mode']) ?? this.acp.modes?.currentModeId ?? null;
-    const thought = pick('thought_level', [
-      'thought_level',
-      'effort',
-      'reasoning_effort',
-      'reasoningEffort',
-    ]);
-    const modelParts = [model, mode, thought ? `thought ${thought}` : null].filter(Boolean);
-    if (modelParts.length > 0) lines.push(`🧠 ${modelParts.join(' · ')}`);
+    const model = displayOf(pickOpt('model', ['model']));
+    let mode = displayOf(pickOpt('mode', ['mode']));
+    if (!mode && this.acp.modes) {
+      const cur = this.acp.modes.currentModeId;
+      mode = this.acp.modes.availableModes?.find((m) => m.id === cur)?.name ?? cur ?? null;
+    }
+    const thought = displayOf(
+      pickOpt('thought_level', ['thought_level', 'effort', 'reasoning_effort', 'reasoningEffort'])
+    );
+    const modelParts = [
+      model ? `🧠 ${model}` : null,
+      mode ? `🧭 ${mode}` : null,
+      thought ? `💭 ${thought}` : null,
+    ].filter(Boolean);
+    if (modelParts.length > 0) lines.push(modelParts.join(' · '));
 
     // Agent identity — captured from the ACP initialize handshake.
     const info = this.acp.agentInfo;
@@ -764,7 +781,7 @@ export abstract class BaseBot implements PlatformBot {
     );
 
     // Session — id, title and last activity when the agent lists them.
-    lines.push(`🆔 ${await this._sessionStatusLabel()}`);
+    lines.push(`💬 ${await this._sessionStatusLabel()}`);
 
     // Transports — bridge-aggregated view when injected, own health otherwise.
     const summary = this.transportsSummary?.();
@@ -774,7 +791,7 @@ export abstract class BaseBot implements PlatformBot {
       const health = this.transportHealth?.();
       if (health) {
         const detail = health.lastError
-          ? ` (${health.lastError.kind} — ${health.lastError.message.slice(0, 80)}, ${this._formatSessionAge(new Date(health.lastError.at).toISOString())})`
+          ? ` (${health.lastError.kind} · ${health.lastError.message.slice(0, 80)}, ${this._formatSessionAge(new Date(health.lastError.at).toISOString())})`
           : '';
         lines.push(`📡 ${this.platformName} ${health.ok ? 'ok' : 'degraded'}${detail}`);
       }
@@ -843,76 +860,174 @@ export abstract class BaseBot implements PlatformBot {
     const syntheticMode = this._modeAsConfigOption();
     const options = [...realOptions, ...(syntheticMode ? [syntheticMode] : [])];
     if (options.length === 0) {
-      await this.sendMessage(channelId, 'No config options reported by the agent.');
+      await this.sendMessage(channelId, '⚙️ No config options reported by the agent');
       return true;
     }
 
     const [configId, ...rest] = args;
-    let value = rest.join(' ').trim();
+    const value = rest.join(' ').trim();
 
     if (!configId) {
-      const lines = options.map(
-        (o) => `  \`${o.id}\` (${o.name}) — ${this._configCurrentValue(o)}`
+      const lines = options.map((o) => {
+        const icon = optionIcon(o.id, (o as { category?: string }).category);
+        return `${icon} \`${o.id}\` · ${this._configDisplayValue(o)}`;
+      });
+      await this.sendMessage(
+        channelId,
+        [
+          '⚙️ Config',
+          '',
+          ...lines,
+          '',
+          footerLine('values', '/config model'),
+          footerLine('set', '/config model 2'),
+        ].join('\n')
       );
-      await this.sendMessage(channelId, `*Config options:*\n${lines.join('\n')}`);
       return true;
     }
 
     const option = options.find((o) => o.id === configId);
     if (!option) {
-      const available = options.map((o) => o.id).join(', ');
-      await this.sendMessage(channelId, `Unknown option \`${configId}\`. Available: ${available}`);
+      await this.sendMessage(channelId, errorLine(`Unknown option "${configId}"`, 'try /config'));
       return true;
     }
 
+    const icon = optionIcon(option.id, (option as { category?: string }).category);
+
     if (!value) {
-      await this.sendMessage(channelId, this._formatConfigOptionDetail(option));
+      await this.sendMessage(channelId, this._renderConfigPicker(option, icon));
       return true;
     }
 
     if (option.type === 'boolean') {
       if (value !== 'true' && value !== 'false') {
-        await this.sendMessage(channelId, `Option \`${configId}\` is boolean. Use: true or false`);
+        await this.sendMessage(
+          channelId,
+          errorLine(`Option "${configId}" is boolean`, `${this._configCmd(configId)} true|false`)
+        );
         return true;
       }
+      await this._setConfigValue(channelId, option, value, syntheticMode, icon, value);
+      return true;
+    }
+
+    const rows = this._configRows(option);
+    let chosen: PickerRow | undefined;
+
+    if (/^\d+$/.test(value)) {
+      // Numbers always pick from the last shown list for this option.
+      const cached = this.lastConfigList.get(configId);
+      const fresh =
+        cached && Date.now() - cached.at < BaseBot.CONFIG_LIST_TTL_MS ? cached.rows : null;
+      if (!fresh) {
+        await this.sendMessage(
+          channelId,
+          errorLine('No list in context', `run ${this._configCmd(configId)} first`)
+        );
+        return true;
+      }
+      const hit = fresh[Number.parseInt(value, 10) - 1];
+      if (!hit) {
+        await this.sendMessage(
+          channelId,
+          errorLine(`No option #${value}`, `${fresh.length} in the last list`)
+        );
+        return true;
+      }
+      chosen = hit;
     } else {
-      // Bare numbers index into the displayed option list — same flattened
-      // order as _formatConfigOptionDetail, so "pick 2" always matches.
-      const selectOpts = this._configSelectOptions(option);
-      if (/^\d+$/.test(value)) {
-        const idx = Number.parseInt(value, 10) - 1;
-        const hit = selectOpts[idx];
-        if (!hit) {
+      const exact = rows.find((r) => r.value === value);
+      if (exact) {
+        chosen = exact;
+      } else {
+        const matches = filterRows(rows, value);
+        if (matches.length === 0) {
           await this.sendMessage(
             channelId,
-            `No option #${value} — run /config ${configId} to see ${selectOpts.length} entries.`
+            errorLine(`No match "${value}"`, `${rows.length} options, try another filter`)
           );
           return true;
         }
-        value = hit.value;
-      }
-      const match = selectOpts.find((o) => o.value === value);
-      if (!match) {
-        const available = selectOpts.map((o) => o.value).join(', ');
-        await this.sendMessage(channelId, `Unknown value \`${value}\`. Available: ${available}`);
-        return true;
+        if (matches.length === 1) {
+          // A single match applies directly, no listing (operator decision).
+          chosen = matches[0];
+        } else {
+          this._cacheConfigList(configId, matches);
+          await this.sendMessage(channelId, this._renderConfigPicker(option, icon, matches, value));
+          return true;
+        }
       }
     }
 
+    await this._setConfigValue(channelId, option, chosen.value, syntheticMode, icon, chosen.name);
+    return true;
+  }
+
+  /** Cached picker lists per option id — `/config <id> <n>` resolves against them. */
+  private lastConfigList = new Map<string, { rows: PickerRow[]; at: number }>();
+  private static readonly CONFIG_LIST_TTL_MS = 10 * 60 * 1000;
+
+  private _cacheConfigList(id: string, rows: PickerRow[]): void {
+    this.lastConfigList.set(id, { rows, at: Date.now() });
+  }
+
+  /** `/config <id>` in footer-ready form, backticked when it has underscores. */
+  private _configCmd(id: string): string {
+    return `/config ${id.includes('_') ? `\`${id}\`` : id}`;
+  }
+
+  private _renderConfigPicker(
+    option: SessionConfigOption,
+    icon: string,
+    rows?: PickerRow[],
+    filter?: string
+  ): string {
+    if (option.type === 'boolean') {
+      return [
+        `${icon} ${option.name} · \`${option.currentValue}\``,
+        '',
+        footerLine('set', `${this._configCmd(option.id)} true|false`),
+      ].join('\n');
+    }
+    const all = rows ?? this._configRows(option);
+    if (!rows) this._cacheConfigList(option.id, all);
+    const footer: string[] = [];
+    if (all.length > 6) footer.push(footerLine('filter', `${this._configCmd(option.id)} gpt`));
+    footer.push(footerLine('set', `${this._configCmd(option.id)} 2`));
+    return renderPickerList({
+      icon,
+      title: option.name,
+      filter,
+      rows: all,
+      currentValue: String(option.currentValue ?? ''),
+      footer,
+    });
+  }
+
+  private async _setConfigValue(
+    channelId: string | number,
+    option: SessionConfigOption,
+    value: string,
+    syntheticMode: SessionConfigOption | null,
+    icon: string,
+    display: string
+  ): Promise<void> {
     try {
       // Synthetic `mode` option routes to session/set_mode; real config
       // options go through session/set_config_option.
       if (option === syntheticMode) {
         await this.acp.setSessionMode(value);
       } else {
-        await this.acp.setConfigOption(configId, value);
+        await this.acp.setConfigOption(option.id, value);
       }
-      await this.sendMessage(channelId, `⚙️ \`${configId}\` set to: \`${value}\``);
-      log.info(`⚙️ config ${configId} set to: ${value}`);
+      await this.sendMessage(channelId, `${icon} ${option.id} → ${display}`);
+      log.info(`⚙️ config ${option.id} set to: ${value}`);
     } catch (err) {
-      await this.sendMessage(channelId, `Failed to set option: ${(err as Error).message}`);
+      await this.sendMessage(
+        channelId,
+        errorLine(`Failed to set ${option.id}`, (err as Error).message.slice(0, 80))
+      );
     }
-    return true;
   }
 
   private _configSelectOptions(option: SessionConfigOption): SessionConfigSelectOption[] {
@@ -925,23 +1040,15 @@ export abstract class BaseBot implements PlatformBot {
     return raw as SessionConfigSelectOption[];
   }
 
-  private _configCurrentValue(option: SessionConfigOption): string {
-    if (option.type === 'boolean') return String(option.currentValue);
-    const match = this._configSelectOptions(option).find((o) => o.value === option.currentValue);
-    return match ? `\`${match.value}\` (${match.name})` : `\`${option.currentValue}\``;
+  private _configRows(option: SessionConfigOption): PickerRow[] {
+    return this._configSelectOptions(option).map((o) => ({ value: o.value, name: o.name }));
   }
 
-  private _formatConfigOptionDetail(option: SessionConfigOption): string {
-    const header = `*\`${option.id}\`* (${option.name})${option.description ? ` — ${option.description}` : ''}`;
-    if (option.type === 'boolean') {
-      return `${header}\nCurrent: \`${option.currentValue}\`. Use: /config ${option.id} true|false`;
-    }
-    const lines = this._configSelectOptions(option).map((o, i) => {
-      const marker = o.value === option.currentValue ? '▶ ' : '  ';
-      const desc = o.description ? ` — ${o.description}` : '';
-      return `${marker}${i + 1}. ${o.name}${desc}`;
-    });
-    return `${header}\n${lines.join('\n')}\n\nSet with /config ${option.id} <n> or <value>.`;
+  /** Display name of the option's current value (`SWE-2.1`, not the raw id). */
+  private _configDisplayValue(option: SessionConfigOption): string {
+    if (option.type === 'boolean') return String(option.currentValue);
+    const match = this._configSelectOptions(option).find((o) => o.value === option.currentValue);
+    return match ? match.name : String(option.currentValue);
   }
 
   /**

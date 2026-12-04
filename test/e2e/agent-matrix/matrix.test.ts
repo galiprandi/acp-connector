@@ -105,7 +105,7 @@ describe.skipIf(!RUN)('e2e agent matrix', () => {
           expect(text).toContain('No config options');
           return;
         }
-        expect(text).toContain('Config options');
+        expect(text).toContain('⚙️ Config');
         for (const id of c.rt.configOptionIds) {
           expect(text).toContain(`\`${id}\``);
         }
@@ -146,11 +146,11 @@ describe.skipIf(!RUN)('e2e agent matrix', () => {
         // model/agent/memory/session lines of the monitoring layout
         expect(text).toMatch(/📊 acp-connector v\d+\.\d+\.\d+ · up /);
         expect(text).toMatch(/[🟢🔴] (idle|busy)/u);
-        expect(text).toContain('🧠');
+        expect(text).toMatch(/[🧠🧭💭]/u);
         expect(text).toContain('🤖');
         expect(text).toContain('ACP v1');
         expect(text).toMatch(/💾 heap \d+MB \/ rss \d+MB · restarts \d+/);
-        expect(text).toContain('🆔');
+        expect(text).toContain('💬');
       });
 
       it('/queue lists the pending queue', async (ctx) => {
