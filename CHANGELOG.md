@@ -5,6 +5,14 @@ All notable changes to acp-connector will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.29.0] - 2026-12-07
+
+### Fixed
+- **Voice-note transcription no longer inflates the bridge permanently** — the parakeet model + onnx runtime (~2GB resident) loaded inside the bridge process on the first voice note and, the `audio-transcription` singleton having no unload path, never left: in memory-capped deployments a single voice note pinned the host at its limit and turned routine kernel reclaim into OOM kills and full-stack restarts. Transcription now runs in a **dedicated worker process** speaking newline-delimited JSON over stdio: the bridge RSS stays flat no matter how much voice traffic it serves, crashes in native code kill only the worker, and no orphaned processes survive a bridge restart (stdin close is the orphan detector)
+
+### Added
+- `transcription.idleTimeoutMs` (default **10 minutes**) — the worker stays warm after the last transcription so conversation bursts transcribe hot (<1s), then exits and the OS reclaims the entire model footprint. Lower values trade ~5s cold starts for less idle memory. Validated end-to-end: bridge flat at ~50MB across transcriptions while the worker peaks at ~1.5GB and fully disappears after idle
+
 ## [0.28.4] - 2026-12-04
 
 ### Changed

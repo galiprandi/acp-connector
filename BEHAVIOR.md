@@ -872,6 +872,20 @@
 - is a no-op when there is nothing to migrate
 - is idempotent — second run changes nothing
 
+## Module: WorkerTranscriber lifecycle
+- a worker crash rejects in-flight requests and the next one respawns
+- matches concurrent responses to their requests by id
+- rejects with the worker error message on failure
+- spawns the worker lazily on the first transcription, not at construction
+- stop() shuts the worker down and rejects pending requests
+- transcribe returns the worker response text
+- worker dies when the parent closes stdin (no orphans)
+- worker self-exits after the idle timeout and respawns on demand
+
+## Module: createTranscriber config plumbing
+- defaults the idle timeout to 10 minutes
+- returns null when disabled, a WorkerTranscriber otherwise
+
 ## Module: MediaHandler.processVoiceNote
 - canTranscribe is false without a transcriber
 - deletes the file and rethrows when transcription fails
