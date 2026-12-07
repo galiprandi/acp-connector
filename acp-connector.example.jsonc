@@ -154,7 +154,14 @@
   //   "deleteAfterTranscribe": true,// delete the audio after transcribing (success AND failure)
   //   "cacheDir": null,             // override the shared cache dir
   //   "numThreads": null,           // ONNX decode threads (default: min(8, CPU count))
-  //   "lockTimeoutMs": null         // max wait for the machine-wide decode lock
+  //   "lockTimeoutMs": null,        // max wait for the machine-wide decode lock
+  //   "idleTimeoutMs": 600000       // worker idle lifetime: the speech model (~2GB
+  //                                 // resident) loads in a dedicated child process
+  //                                 // that exits after this much inactivity, returning
+  //                                 // all memory to the OS. Default 10min covers the
+  //                                 // voice-note bursts of an active conversation;
+  //                                 // lower values trade ~5s cold starts for less
+  //                                 // idle memory. The bridge process never inflates.
   // },
 
   // A2A agent network (optional, default off)

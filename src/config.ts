@@ -83,6 +83,13 @@ export interface TranscriptionConfig {
   numThreads?: number;
   /** Max wait for the machine-wide decode lock (default 10min inside the lib). */
   lockTimeoutMs?: number;
+  /**
+   * How long the transcription worker stays alive without requests before
+   * exiting and releasing the speech model (~2GB) back to the OS.
+   * Default 10min — covers the voice-note bursts of an active conversation.
+   * Lower values trade colder starts (~5s model load) for less idle memory.
+   */
+  idleTimeoutMs?: number;
 }
 
 export interface A2aSkill {

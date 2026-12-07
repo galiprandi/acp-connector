@@ -227,6 +227,14 @@ Spanish, ~3x faster than real time on a modern CPU).
 - Decoding is serialized machine-wide (one transcription at a time across
   all bridges on the host) so CPUs are never saturated; `numThreads` defaults
   to `min(8, CPU count)`.
+- **Memory isolation:** the model + runtime cost ~2GB resident, so they load
+  in a dedicated **worker process**, never in the bridge itself. The worker
+  stays warm for `idleTimeoutMs` after the last transcription (voice
+  conversations come in bursts) and then exits — the OS reclaims the entire
+  footprint, guaranteed. A transcription after idle pays a cold start of a
+  few seconds while the model reloads; the bridge process memory is flat
+  regardless of voice traffic. Workers also die with the bridge (stdin
+  close), so no orphaned processes survive a restart.
 
 ```jsonc
 {
@@ -235,7 +243,9 @@ Spanish, ~3x faster than real time on a modern CPU).
     "deleteAfterTranscribe": true, // default: true
     "cacheDir": null,              // override ~/.cache/audio-transcription
     "numThreads": null,            // e.g. 2 on weak/shared machines
-    "lockTimeoutMs": null          // default 10min
+    "lockTimeoutMs": null,         // default 10min
+    "idleTimeoutMs": 600000        // worker idle lifetime, default 10min —
+                                   // lower trades ~5s cold starts for less idle memory
   }
 }
 ```
