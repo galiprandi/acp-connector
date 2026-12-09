@@ -941,6 +941,8 @@
 
 ## Module: TelegramTransport
 - deduplicates repeated identical error logs within the window
+- edit with rich maps to editMessageText carrying rich_message
+- edit without rich keeps the legacy text + parse_mode shape
 - fileUrl builds the download URL from file_path
 - health recovers to ok after the error ages out
 - logs again with a suppression count after the dedup window passes
@@ -949,6 +951,7 @@
 - routes callback queries through the callback handler
 - routes inbound messages through normalize + handler
 - send maps to api.sendMessage with snake_case params
+- send with rich maps to sendRichMessage with markdown payload
 
 ## Module: discord client cache bounding
 - sweeps cached messages so long-running bots do not grow unbounded

@@ -5,6 +5,15 @@ All notable changes to acp-connector will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.30.0] - 2026-12-09
+
+### Changed
+- **Rich-message engine across the whole outbound Telegram surface** — verified empirically against the live Bot API: the modern rich engine parses everything agents emit (headings, `**bold**`, italic, underline, strikethrough, spoiler, blockquotes, code, links, lists) and, pivotally, `editMessageText` accepts `rich_message` too. Streaming sends/edits, overflow chunks, command responses and the reconnect confirmation all ride it now; previously only the final message did, and everything else went through the legacy Markdown dialect which knows neither CommonMark nor headings/quotes — users saw raw `##` and `**` in normal use. The degradation chain simplifies to rich → plain
+- **Rich degradation is no longer silent** — when the engine rejects content and the bridge falls back to plain text, a throttled warn log records where and why, so production deployments can finally tell it apart from healthy traffic
+
+### Fixed
+- **e2e flake under machine load** — the suites spawn real bridge processes and asserted their HTTP endpoint within 15s; under full-core vitest parallelism on a busy dev machine the boots starved and flaked (pre-existing, confirmed on main). Parallelism is now capped at half the cores, bridge startup budget raised to 60s, global test timeout to 60s
+
 ## [0.29.0] - 2026-12-07
 
 ### Fixed
