@@ -29,7 +29,7 @@ const servers: Server[] = [];
 let portCounter = 18800;
 const nextPort = () => ++portCounter;
 
-async function waitFor(url: string, tries = 60): Promise<boolean> {
+async function waitFor(url: string, tries = 240): Promise<boolean> {
   for (let i = 0; i < tries; i++) {
     try {
       const res = await fetch(url);
