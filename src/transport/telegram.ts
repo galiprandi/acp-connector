@@ -453,13 +453,20 @@ export class TelegramTransport implements PlatformTransport {
     const [e] = await withRetry(() =>
       tryC(
         () =>
-          this.bot.api.editMessageText({
-            chat_id: chatId,
-            message_id: Number(messageId),
-            text,
-            ...this._parse(opts),
-            ...this._markup(opts),
-          }),
+          opts?.rich
+            ? this.bot.api.editMessageText({
+                chat_id: chatId,
+                message_id: Number(messageId),
+                rich_message: { markdown: text },
+                ...this._markup(opts),
+              })
+            : this.bot.api.editMessageText({
+                chat_id: chatId,
+                message_id: Number(messageId),
+                text,
+                ...this._parse(opts),
+                ...this._markup(opts),
+              }),
         mapTelegramError
       )
     );

@@ -342,6 +342,47 @@ describe('TelegramTransport', () => {
     expect(t.health().ok).toBe(false);
   });
 
+  it('send with rich maps to sendRichMessage with markdown payload', async () => {
+    const tg = fakeTelegramLike();
+    tg.api.sendRichMessage = vi.fn(async () => ({ message_id: 42 }));
+    const t = new TelegramTransport(tg, 'tok');
+    const [e, r] = await t.send(123, '# hi', { rich: true });
+    expect(e).toBeNull();
+    expect(r.messageId).toBe(42);
+    expect(tg.api.sendRichMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        chat_id: 123,
+        rich_message: { markdown: '# hi' },
+      })
+    );
+    expect(tg.api.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it('edit with rich maps to editMessageText carrying rich_message', async () => {
+    const tg = fakeTelegramLike();
+    const t = new TelegramTransport(tg, 'tok');
+    const [e] = await t.edit(123, 7, '**edited**', { rich: true });
+    expect(e).toBeNull();
+    expect(tg.api.editMessageText).toHaveBeenCalledWith({
+      chat_id: 123,
+      message_id: 7,
+      rich_message: { markdown: '**edited**' },
+    });
+  });
+
+  it('edit without rich keeps the legacy text + parse_mode shape', async () => {
+    const tg = fakeTelegramLike();
+    const t = new TelegramTransport(tg, 'tok');
+    const [e] = await t.edit(123, 7, 'plain', { parseMode: 'Markdown' });
+    expect(e).toBeNull();
+    expect(tg.api.editMessageText).toHaveBeenCalledWith({
+      chat_id: 123,
+      message_id: 7,
+      text: 'plain',
+      parse_mode: 'Markdown',
+    });
+  });
+
   it('fileUrl builds the download URL from file_path', async () => {
     const tg = fakeTelegramLike();
     const t = new TelegramTransport(tg, 'tok');

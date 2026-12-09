@@ -103,6 +103,18 @@ interface BridgeBotOpts {
 /** Telegram rate-limit/parse rejections that deserve a plain-text retry. */
 const isParseError = (msg: string) => msg.includes('parse') || msg.includes('entity');
 
+// Rich-engine rejections are unexpected enough to matter but could repeat on
+// every streaming edit of a broken turn — warn at most once a minute.
+let lastRichDegradationLogAt = 0;
+function warnRichDegradation(where: string, err: { kind: string; message: string }): void {
+  const nowMs = Date.now();
+  if (nowMs - lastRichDegradationLogAt < 60_000) return;
+  lastRichDegradationLogAt = nowMs;
+  log.warn(
+    `⚠️ rich message rejected at ${where} (${err.kind}: ${err.message}) — degrading to plain text`
+  );
+}
+
 export class BridgeBot extends BaseBot {
   private allowedChatIds: Set<number>;
   private allowedUserIds: Set<number>;
@@ -238,9 +250,10 @@ export class BridgeBot extends BaseBot {
   protected async _sendNewMessage(text: string): Promise<{ messageId: number | string }> {
     const chatId = this._currentChannel() as number;
     if (!chatId) throw new Error('No active chat');
-    const [e, r] = await this.transport.send(chatId, text, { parseMode: 'Markdown' });
+    const [e, r] = await this.transport.send(chatId, text, { rich: true });
     if (!e) return { messageId: r.messageId };
     if (e.kind === 'api' && isParseError(e.message)) {
+      warnRichDegradation('streaming send', e);
       const r2 = await this.transport.send(chatId, text);
       return { messageId: this._must(r2).messageId };
     }
@@ -250,9 +263,10 @@ export class BridgeBot extends BaseBot {
   protected async _editMessage(messageId: number | string, text: string): Promise<void> {
     const chatId = this._currentChannel() as number;
     if (!chatId) return;
-    const [e] = await this.transport.edit(chatId, messageId, text, { parseMode: 'Markdown' });
+    const [e] = await this.transport.edit(chatId, messageId, text, { rich: true });
     if (!e) return;
     if (e.kind === 'api' && isParseError(e.message)) {
+      warnRichDegradation('streaming edit', e);
       const [e2] = await this.transport.edit(chatId, messageId, text);
       if (e2) throw new Error(`${e2.kind}: ${e2.message}`);
       return;
@@ -263,8 +277,9 @@ export class BridgeBot extends BaseBot {
   protected async _sendOverflowChunk(chunk: string): Promise<void> {
     const chatId = this._currentChannel() as number;
     if (!chatId) return;
-    const [e] = await this.transport.send(chatId, chunk, { parseMode: 'Markdown' });
+    const [e] = await this.transport.send(chatId, chunk, { rich: true });
     if (e && e.kind === 'api' && isParseError(e.message)) {
+      warnRichDegradation('overflow chunk', e);
       await this._sendPlain(chunk).catch(() => {});
     }
   }
@@ -603,7 +618,7 @@ export class BridgeBot extends BaseBot {
           cb.messageId as ChatId,
           `✅ Agent reconnected — ${sessionNote}`,
           {
-            parseMode: 'Markdown',
+            rich: true,
           }
         );
         log.info(`🔄 agent restarted, session: ${this.acp.sessionId}`);
@@ -660,19 +675,6 @@ export class BridgeBot extends BaseBot {
     if (!chatId || !this.transport.sendRichDraft) throw new Error('rich drafts unsupported');
     const [e] = await this.transport.sendRichDraft(chatId, draftId, rich, opts);
     if (e) throw new Error(`${e.kind}: ${e.message}`);
-  }
-
-  /**
-   * The persisted final response rides the rich-message engine — proper
-   * markdown (headings, tables, code) instead of the legacy dialect.
-   * Parse/engine errors degrade to the classic send, so nothing is lost.
-   */
-  protected async _sendFinalMessage(text: string): Promise<void> {
-    const chatId = this._currentChannel() as number;
-    if (!chatId) return;
-    const [e, r] = await this.transport.send(chatId, text, { rich: true });
-    if (!e) return void r;
-    await this._sendNewMessage(text);
   }
 
   protected async _sendDraftToPlatform(
@@ -740,11 +742,12 @@ export class BridgeBot extends BaseBot {
       ...(ephemeralUser ? { ephemeral: { receiverUserId: ephemeralUser } } : {}),
     };
     const [e, r] = await this.transport.send(chatId, text, {
-      parseMode: 'Markdown',
+      rich: true,
       ...opts,
     });
     if (!e) return { messageId: r.messageId };
     if (e.kind === 'api' && isParseError(e.message)) {
+      warnRichDegradation('platform message', e);
       const r2 = await this.transport.send(chatId, text, opts);
       return { messageId: this._must(r2).messageId };
     }

@@ -271,7 +271,7 @@ describe('BridgeBot', () => {
     const handler = onMessage;
     await handler({ chat: { id: 123 }, text: 'hi' });
     await vi.advanceTimersByTimeAsync(1000);
-    expect(mockT.send).toHaveBeenCalledWith(123, 'Hello', { parseMode: 'Markdown' });
+    expect(mockT.send).toHaveBeenCalledWith(123, 'Hello', { rich: true });
   });
 
   it('handles agent_message (full message)', async () => {
@@ -288,7 +288,7 @@ describe('BridgeBot', () => {
     await handler({ chat: { id: 123 }, text: 'hi' });
     await vi.advanceTimersByTimeAsync(1000);
     expect(mockT.send).toHaveBeenCalledWith(123, 'Full response', {
-      parseMode: 'Markdown',
+      rich: true,
     });
   });
 
@@ -392,7 +392,7 @@ describe('BridgeBot', () => {
     expect(mockT.send).toHaveBeenCalledWith(
       123,
       expect.stringContaining('🧠 thinking...'),
-      expect.objectContaining({ parseMode: 'Markdown' })
+      expect.objectContaining({ rich: true })
     );
   });
 
@@ -771,7 +771,7 @@ describe('BridgeBot', () => {
     await handler({ chat: { id: 123 }, text: '/sessions new' });
     expect(acp.newSession).toHaveBeenCalled();
     expect(mockT.send).toHaveBeenCalledWith(123, '🆕 New session started: `new-session-id`', {
-      parseMode: 'Markdown',
+      rich: true,
     });
   });
 
@@ -787,7 +787,7 @@ describe('BridgeBot', () => {
     expect(mockT.send).toHaveBeenCalledWith(
       123,
       'Cannot start new session while busy. Use /stop first.',
-      { parseMode: 'Markdown' }
+      { rich: true }
     );
   });
 
@@ -800,7 +800,7 @@ describe('BridgeBot', () => {
     expect(mockT.send).toHaveBeenCalledWith(
       123,
       '*Sessions:*\n  1. Session 1\n  2. s2\n\n/sessions new — fresh · /sessions `<n|id>` — switch · /sessions rm `<id>` — delete',
-      { parseMode: 'Markdown' }
+      { rich: true }
     );
   });
 
@@ -820,7 +820,7 @@ describe('BridgeBot', () => {
     await handler({ chat: { id: 123 }, text: '/sessions 2' });
     expect(acp.loadSession).not.toHaveBeenCalled();
     expect(mockT.send).toHaveBeenCalledWith(123, 'Run /sessions first to get a numbered list.', {
-      parseMode: 'Markdown',
+      rich: true,
     });
   });
 
@@ -834,7 +834,7 @@ describe('BridgeBot', () => {
     expect(mockT.send).toHaveBeenCalledWith(
       123,
       'No session #99 — run /sessions to see 2 entries.',
-      { parseMode: 'Markdown' }
+      { rich: true }
     );
   });
 
@@ -847,7 +847,7 @@ describe('BridgeBot', () => {
     expect(mockT.send).toHaveBeenCalledWith(
       123,
       'Cannot list sessions: Agent does not support session/list',
-      { parseMode: 'Markdown' }
+      { rich: true }
     );
   });
 
@@ -858,7 +858,7 @@ describe('BridgeBot', () => {
     await handler({ chat: { id: 123 }, text: '/sessions abc-123' });
     expect(acp.loadSession).toHaveBeenCalledWith('abc-123');
     expect(mockT.send).toHaveBeenCalledWith(123, '🔄 Switched to session: `abc-123`', {
-      parseMode: 'Markdown',
+      rich: true,
     });
   });
 
@@ -868,7 +868,7 @@ describe('BridgeBot', () => {
     const handler = onMessage;
     await handler({ chat: { id: 123 }, text: '/sessions rm' });
     expect(mockT.send).toHaveBeenCalledWith(123, 'Usage: /sessions rm `<id>`', {
-      parseMode: 'Markdown',
+      rich: true,
     });
   });
 
@@ -884,7 +884,7 @@ describe('BridgeBot', () => {
     expect(mockT.send).toHaveBeenCalledWith(
       123,
       'Cannot switch session while busy. Use /stop first.',
-      { parseMode: 'Markdown' }
+      { rich: true }
     );
   });
 
@@ -895,7 +895,7 @@ describe('BridgeBot', () => {
     const handler = onMessage;
     await handler({ chat: { id: 123 }, text: '/sessions new' });
     expect(mockT.send).toHaveBeenCalledWith(123, 'Failed to create session: agent crashed', {
-      parseMode: 'Markdown',
+      rich: true,
     });
   });
 
@@ -907,7 +907,7 @@ describe('BridgeBot', () => {
     expect(mockT.send).toHaveBeenCalledWith(
       123,
       '*`mode`* (Mode)\n▶ 1. Default\n  2. Bypass — Auto-approve all tool calls\n\nSet with /config mode <n> or <value>.',
-      { parseMode: 'Markdown' }
+      { rich: true }
     );
   });
 
@@ -919,7 +919,7 @@ describe('BridgeBot', () => {
     expect(acp.setSessionMode).toHaveBeenCalledWith('bypass');
     expect(acp.setConfigOption).not.toHaveBeenCalled();
     expect(mockT.send).toHaveBeenCalledWith(123, '⚙️ `mode` set to: `bypass`', {
-      parseMode: 'Markdown',
+      rich: true,
     });
   });
 
@@ -939,7 +939,7 @@ describe('BridgeBot', () => {
     expect(mockT.send).toHaveBeenCalledWith(
       123,
       expect.stringContaining('Unknown value `unknown`. Available: default, bypass'),
-      { parseMode: 'Markdown' }
+      { rich: true }
     );
   });
 
@@ -950,7 +950,7 @@ describe('BridgeBot', () => {
     const handler = onMessage;
     await handler({ chat: { id: 123 }, text: '/config mode' });
     expect(mockT.send).toHaveBeenCalledWith(123, expect.stringContaining('Unknown option `mode`'), {
-      parseMode: 'Markdown',
+      rich: true,
     });
   });
 
@@ -961,7 +961,7 @@ describe('BridgeBot', () => {
     const handler = onMessage;
     await handler({ chat: { id: 123 }, text: '/config mode bypass' });
     expect(mockT.send).toHaveBeenCalledWith(123, 'Failed to set option: agent rejected', {
-      parseMode: 'Markdown',
+      rich: true,
     });
   });
 
@@ -991,13 +991,13 @@ describe('BridgeBot', () => {
     const handler = onMessage;
     await handler({ chat: { id: 123 }, text: '/config' });
     expect(mockT.send).toHaveBeenCalledWith(123, expect.stringContaining('*Config options:*'), {
-      parseMode: 'Markdown',
+      rich: true,
     });
     expect(mockT.send).toHaveBeenCalledWith(123, expect.stringContaining('`model`'), {
-      parseMode: 'Markdown',
+      rich: true,
     });
     expect(mockT.send).toHaveBeenCalledWith(123, expect.stringContaining('`model-a`'), {
-      parseMode: 'Markdown',
+      rich: true,
     });
   });
 
@@ -1009,7 +1009,7 @@ describe('BridgeBot', () => {
     expect(mockT.send).toHaveBeenCalledWith(
       123,
       '*`model`* (Model)\n▶ 1. Model A\n  2. Model B — Fast\n\nSet with /config model <n> or <value>.',
-      { parseMode: 'Markdown' }
+      { rich: true }
     );
   });
 
@@ -1038,7 +1038,7 @@ describe('BridgeBot', () => {
     expect(mockT.send).toHaveBeenCalledWith(
       123,
       'No option #9 — run /config model to see 2 entries.',
-      { parseMode: 'Markdown' }
+      { rich: true }
     );
   });
 
@@ -1049,7 +1049,7 @@ describe('BridgeBot', () => {
     await handler({ chat: { id: 123 }, text: '/config model model-b' });
     expect(acp.setConfigOption).toHaveBeenCalledWith('model', 'model-b');
     expect(mockT.send).toHaveBeenCalledWith(123, '⚙️ `model` set to: `model-b`', {
-      parseMode: 'Markdown',
+      rich: true,
     });
   });
 
@@ -1067,7 +1067,7 @@ describe('BridgeBot', () => {
     const handler = onMessage;
     await handler({ chat: { id: 123 }, text: '/config model' });
     expect(mockT.send).toHaveBeenCalledWith(123, expect.stringContaining('2. Model B — Fast'), {
-      parseMode: 'Markdown',
+      rich: true,
     });
   });
 
@@ -1079,7 +1079,7 @@ describe('BridgeBot', () => {
     expect(mockT.send).toHaveBeenCalledWith(
       123,
       expect.stringContaining('Unknown option `nope`. Available: model, verbose, mode'),
-      { parseMode: 'Markdown' }
+      { rich: true }
     );
   });
 
@@ -1092,7 +1092,7 @@ describe('BridgeBot', () => {
     expect(mockT.send).toHaveBeenCalledWith(
       123,
       expect.stringContaining('Unknown value `nope`. Available: model-a, model-b'),
-      { parseMode: 'Markdown' }
+      { rich: true }
     );
   });
 
@@ -1113,7 +1113,7 @@ describe('BridgeBot', () => {
     expect(mockT.send).toHaveBeenCalledWith(
       123,
       'Option `verbose` is boolean. Use: true or false',
-      { parseMode: 'Markdown' }
+      { rich: true }
     );
   });
 
@@ -1125,7 +1125,7 @@ describe('BridgeBot', () => {
     const handler = onMessage;
     await handler({ chat: { id: 123 }, text: '/config' });
     expect(mockT.send).toHaveBeenCalledWith(123, 'No config options reported by the agent.', {
-      parseMode: 'Markdown',
+      rich: true,
     });
   });
 
@@ -1136,7 +1136,7 @@ describe('BridgeBot', () => {
     const handler = onMessage;
     await handler({ chat: { id: 123 }, text: '/config model model-b' });
     expect(mockT.send).toHaveBeenCalledWith(123, 'Failed to set option: agent rejected', {
-      parseMode: 'Markdown',
+      rich: true,
     });
   });
 
@@ -1163,7 +1163,7 @@ describe('BridgeBot', () => {
     expect(mockT.send).toHaveBeenCalledWith(
       123,
       expect.stringContaining('/jobs add `[as <name>] <when> <prompt>`'),
-      { parseMode: 'Markdown' }
+      { rich: true }
     );
     const text = mockT.send.mock.calls[0][1];
     expect(text).toContain('*Commands:*');
@@ -1292,7 +1292,7 @@ describe('BridgeBot', () => {
       123,
       42,
       expect.stringContaining('Agent reconnected'),
-      expect.objectContaining({ parseMode: 'Markdown' })
+      expect.objectContaining({ rich: true })
     );
   });
 
@@ -1549,7 +1549,7 @@ describe('BridgeBot', () => {
     await handler({ chat: { id: 123 }, text: '/sessions rm other-session' });
     expect(acp.deleteSession).toHaveBeenCalledWith('other-session');
     expect(mockT.send).toHaveBeenCalledWith(123, '🗑 Deleted session: `other-session`', {
-      parseMode: 'Markdown',
+      rich: true,
     });
   });
 
@@ -1559,7 +1559,7 @@ describe('BridgeBot', () => {
     const handler = onMessage;
     await handler({ chat: { id: 123 }, text: '/sessions rm' });
     expect(mockT.send).toHaveBeenCalledWith(123, 'Usage: /sessions rm `<id>`', {
-      parseMode: 'Markdown',
+      rich: true,
     });
   });
 
@@ -1571,7 +1571,7 @@ describe('BridgeBot', () => {
     expect(mockT.send).toHaveBeenCalledWith(
       123,
       'Cannot delete the active session. Use /sessions new first.',
-      { parseMode: 'Markdown' }
+      { rich: true }
     );
   });
 
@@ -1582,7 +1582,7 @@ describe('BridgeBot', () => {
     const handler = onMessage;
     await handler({ chat: { id: 123 }, text: '/sessions rm other-session' });
     expect(mockT.send).toHaveBeenCalledWith(123, 'Failed to delete session: agent rejected', {
-      parseMode: 'Markdown',
+      rich: true,
     });
   });
 });
@@ -2035,7 +2035,7 @@ describe('/queue and /status', () => {
     const handler = onMessage;
     await handler({ chat: { id: 123 }, message_id: 1, text: '/queue' });
     expect(mockT.send).toHaveBeenCalledWith(123, 'Queue is empty.', {
-      parseMode: 'Markdown',
+      rich: true,
     });
   });
 
@@ -2050,7 +2050,7 @@ describe('/queue and /status', () => {
 
     await handler({ chat: { id: 123 }, message_id: 4, text: '/queue cancel 1' });
     expect(mockT.send).toHaveBeenCalledWith(123, '🗑 Cancelled queued prompt 1: first queued', {
-      parseMode: 'Markdown',
+      rich: true,
     });
     // Cleared the queued reaction on the removed item
     expect(mockT.react).toHaveBeenCalledWith(123, 2, '😴', true);
@@ -2064,7 +2064,7 @@ describe('/queue and /status', () => {
     const handler = onMessage;
     await handler({ chat: { id: 123 }, message_id: 1, text: '/queue cancel 9' });
     expect(mockT.send).toHaveBeenCalledWith(123, 'Usage: /queue rm `<position>`', {
-      parseMode: 'Markdown',
+      rich: true,
     });
   });
 
@@ -2079,7 +2079,7 @@ describe('/queue and /status', () => {
 
     await handler({ chat: { id: 123 }, message_id: 4, text: '/queue clear' });
     expect(mockT.send).toHaveBeenCalledWith(123, '🗑 Cleared 2 queued prompt(s).', {
-      parseMode: 'Markdown',
+      rich: true,
     });
     unblock();
     await vi.advanceTimersByTimeAsync(1000);
