@@ -5,6 +5,23 @@ All notable changes to acp-connector will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.31.0] - 2026-12-11
+
+### Added
+- **Interactive drill-down for `/config` and `/jobs`** — operator commands are now pickers with inline buttons: tap a config row to see its values, tap a value to set it, drill into a job for run/toggle/delete actions. No more retyping `/config model 2` by hand on a phone
+- **`lastUserMessageAt` in `/health` and `/status`** — the fleet-monitoring question "is anyone actually talking to this bot?" finally has a machine-readable answer. Stamped on every inbound user message (allowed chats — text, media, commands), persisted in `state.json` so it survives restarts, aggregated bridge-wide in `/health`. `/status` renders it as a relative line — reported as of *before the command itself*, so checking never reads a meaningless "just now"
+- **Full-turn live harness** (`test/e2e/turn-harness`, opt-in) — permanent pre-release smoke reproducing a production turn with real agent + real transport + real Telegram API: streaming must stream mid-turn, drafts must not error, the final message must land
+- **Transient `/stop` states ride the native draft surface** — "Stop requested…" appears in the ephemeral draft where the turn already lives instead of spamming a real message; the resolution (⏹ Stopped.) is always a real message
+
+### Changed
+- **Command anatomy rework, mobile-first** — every operator list/confirmation follows one anatomy: icon + title + count, blank, numbered rows never capped nor truncated, blank, one action per footer line. No em-dashes, no leading bullets, current value marked ✓. `/help` compresses to what fits a phone screen
+- **The interactive layer sends rich too** — drill-down sends and edits use the rich-message engine with the same degrade-to-plain + warn-log chain as everything else. With this, the legacy Markdown dialect is gone from the entire bridge: there is no code path left that can render raw `##` or `**` to a user
+- **Readable command descriptions in the Telegram `/` menu**
+
+### Fixed
+- **Cron expressions now mean wall-clock in `config.timezone`** — `0 9 * * 1-5` is 9am for the operator, not 9am in whatever zone the host happens to run. Both the node-cron schedule and the next-fire matcher resolve in that zone, so the schedule label and the actual firing always agree. ⚠️ **Operator migration**: expressions written as UTC workarounds on hosts that since gained correct timezones (or vice versa) need revisiting — the expr is data, the meaning is interpretation, no automatic migration is possible
+- **Telegram contract e2e skips when unconfigured** instead of crashing the whole suite — `/tmp` credentials do not survive reboots
+
 ## [0.30.0] - 2026-12-09
 
 ### Changed
