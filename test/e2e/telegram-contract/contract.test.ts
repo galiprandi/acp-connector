@@ -11,14 +11,28 @@ import { createTelegramTransport } from '../../../src/transport/telegram.js';
  * Drafts are ephemeral — the test leaves no residue in the chat.
  */
 
-const TOKEN = process.env.TG_CONTRACT_TOKEN || readFileSync('/tmp/tg-token', 'utf8').trim();
-const CHAT = Number(process.env.TG_CONTRACT_CHAT || readFileSync('/tmp/tg-chat', 'utf8').trim());
+const readSecret = (env: string | undefined, path: string): string | null => {
+  if (env) return env;
+  try {
+    return readFileSync(path, 'utf8').trim();
+  } catch {
+    return null;
+  }
+};
 
-describe('telegram contract (live API)', () => {
-  const transport = createTelegramTransport(TOKEN);
+const TOKEN = readSecret(process.env.TG_CONTRACT_TOKEN, '/tmp/tg-token');
+const CHAT = Number(readSecret(process.env.TG_CONTRACT_CHAT, '/tmp/tg-chat'));
+
+// Opt-in: without a token there is nothing to contract against — skip
+// instead of failing the suite (the files live in /tmp and do not survive
+// a reboot).
+describe.skipIf(!TOKEN || !CHAT)('telegram contract (live API)', () => {
+  // Lazy: the describe body is evaluated during collection even when
+  // skipped, and constructing the transport without a token throws.
+  const transport = () => createTelegramTransport(TOKEN as string);
 
   it('sends the empty turn-start draft', async () => {
-    const [e] = await transport.sendDraft(CHAT as never, 1, '', { canStop: true });
+    const [e] = await transport().sendDraft(CHAT as never, 1, '', { canStop: true });
     expect(e).toBeNull();
   }, 20000);
 
@@ -30,7 +44,7 @@ describe('telegram contract (live API)', () => {
       ],
       markdown: 'partial *answer*',
     };
-    const [e] = await transport.sendRichDraft(CHAT as never, 2, rich, { canStop: true });
+    const [e] = await transport().sendRichDraft(CHAT as never, 2, rich, { canStop: true });
     expect(e).toBeNull();
   }, 20000);
 });
