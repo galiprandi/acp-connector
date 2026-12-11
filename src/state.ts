@@ -29,6 +29,9 @@ export interface BridgeState {
   jobs?: unknown[];
   /** A2A network state (see network.ts NetworkState). */
   network?: unknown;
+  /** ISO timestamp of the last inbound user message (any allowed chat, any
+   *  platform) — persisted so /health and /status survive restarts. */
+  lastUserMessageAt?: string;
 }
 
 export class StateStore {

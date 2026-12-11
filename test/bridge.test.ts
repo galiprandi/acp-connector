@@ -436,6 +436,20 @@ describe('bridge', () => {
     expect(lastBotOpts?.transportsSummary?.()).toBeNull();
   });
 
+  it('wires lastUserMessageAt: persistence hook stamps state and health aggregates it', async () => {
+    mockConfig = { ...validConfig };
+    await run();
+    const opts = lastBotOpts as {
+      onUserMessageAt?: (ms: number) => void;
+      lastUserMessageAtMs?: number | null;
+    } | null;
+    expect(typeof opts?.onUserMessageAt).toBe('function');
+    const stamp = Date.parse('2026-12-11T03:00:00.000Z');
+    opts?.onUserMessageAt?.(stamp);
+    const health = lastHttpServerArgs?.getHealth?.() as Record<string, unknown>;
+    expect(health.lastUserMessageAt).toBe('2026-12-11T03:00:00.000Z');
+  });
+
   it('health reports agent alive with pid and ok status while the process runs', async () => {
     mockConfig = { ...validConfig };
     await run();

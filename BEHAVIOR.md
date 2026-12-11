@@ -331,11 +331,16 @@
 - logs turn start and end with timestamp, platform and masked chat
 
 ## Module: health snapshot
+- /status omits the user-message line when nothing was ever received
+- /status reports the last user message *before* the command itself
 - clears busySince and stamps lastTurnEndAt when the turn settles
+- does not stamp lastUserMessageAt for chats outside the allowlist
 - reports busySince while a prompt is processing and lastTurnEndAt after
 - reports cancelPending after /stop until the turn settles
 - reports idle with no busySince when nothing is processing
 - reports queueLen for pending items
+- seeds lastUserMessageAt from the constructor (persisted value survives restarts)
+- stamps lastUserMessageAt on inbound user messages and fires the persistence hook
 - stops re-sending typing indicators while a cancel is pending
 
 ## Module: echoInjectedPrompts
@@ -450,6 +455,7 @@
 - starts ACP, bot, jobs, and HTTP
 - starts when http runs on a non-loopback host with an auth token
 - warns but starts when http is enabled without a token on a loopback host
+- wires lastUserMessageAt: persistence hook stamps state and health aggregates it
 - wires onCommand to the jobs handler
 - wires onPermission to bot
 
@@ -997,7 +1003,3 @@
 ## Module: e2e: outbound event webhooks
 - delivers lifecycle + prompt events with signature and routing context
 - emits bridge.stopping on shutdown
-
-## Module: telegram contract (live API)
-- sends a rich draft exactly as the connector composes it
-- sends the empty turn-start draft

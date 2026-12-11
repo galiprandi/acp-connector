@@ -295,6 +295,14 @@ export async function run(): Promise<void> {
     return parts.join(' · ');
   };
 
+  // lastUserMessageAt — bridge-wide, persisted so /health and /status
+  // survive restarts. Each bot seeds its in-memory value from the store
+  // and write-throughs every inbound user message (allowed chats only).
+  const lastUserMessageAtMs = Date.parse(store.get('lastUserMessageAt') ?? '') || null;
+  const onUserMessageAt = (ms: number) => {
+    store.set('lastUserMessageAt', new Date(ms).toISOString());
+  };
+
   if (tg) {
     const bot = new BridgeBot({
       acp,
@@ -322,6 +330,8 @@ export async function run(): Promise<void> {
       jobsSummary,
       networkSummary,
       transportsSummary,
+      onUserMessageAt,
+      lastUserMessageAtMs,
     });
     bots.push(bot);
     primaryBot = bot;
@@ -351,6 +361,8 @@ export async function run(): Promise<void> {
       jobsSummary,
       networkSummary,
       transportsSummary,
+      onUserMessageAt,
+      lastUserMessageAtMs,
     });
     bots.push(bot);
     if (!primaryBot) primaryBot = bot;
@@ -503,6 +515,14 @@ export async function run(): Promise<void> {
             .filter(Boolean)
             .sort()
             .pop() ?? null,
+        lastUserMessageAt:
+          platforms
+            .map((p) => p?.lastUserMessageAt)
+            .filter(Boolean)
+            .sort()
+            .pop() ??
+          store.get('lastUserMessageAt') ??
+          null,
         platforms,
         // RSS never shrinks in Node — heapUsed is the leak signal, rss
         // the host footprint. Both in bytes, sampled per probe.

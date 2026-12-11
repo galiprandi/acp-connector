@@ -1698,6 +1698,62 @@ describe('health snapshot', () => {
     expect(health.queueLen).toBe(2);
   });
 
+  it('stamps lastUserMessageAt on inbound user messages and fires the persistence hook', async () => {
+    const onUserMessageAt = vi.fn();
+    const { bot } = createBot({ onUserMessageAt });
+    await bot.start();
+    expect(bot.getHealthInfo().lastUserMessageAt).toBeNull();
+    await onMessage({ chat: { id: 123 }, message_id: 1, text: 'hello', from: { id: 7 } });
+    const iso = bot.getHealthInfo().lastUserMessageAt;
+    expect(typeof iso).toBe('string');
+    expect(Date.parse(iso as string)).not.toBeNaN();
+    expect(onUserMessageAt).toHaveBeenCalledTimes(1);
+    expect(typeof onUserMessageAt.mock.calls[0][0]).toBe('number');
+  });
+
+  it('does not stamp lastUserMessageAt for chats outside the allowlist', async () => {
+    const onUserMessageAt = vi.fn();
+    const { bot } = createBot({ onUserMessageAt });
+    await bot.start();
+    await onMessage({ chat: { id: 999 }, message_id: 1, text: 'intruder', from: { id: 7 } });
+    expect(bot.getHealthInfo().lastUserMessageAt).toBeNull();
+    expect(onUserMessageAt).not.toHaveBeenCalled();
+  });
+
+  it('seeds lastUserMessageAt from the constructor (persisted value survives restarts)', async () => {
+    const seed = Date.now() - 3_600_000;
+    const { bot } = createBot({ lastUserMessageAtMs: seed });
+    await bot.start();
+    expect(bot.getHealthInfo().lastUserMessageAt).toBe(new Date(seed).toISOString());
+  });
+
+  it('/status reports the last user message *before* the command itself', async () => {
+    const { bot } = createBot();
+    await bot.start();
+    // A real user message, then 5 minutes pass, then the operator checks.
+    await onMessage({ chat: { id: 123 }, message_id: 1, text: 'hi there', from: { id: 7 } });
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    await onMessage({ chat: { id: 123 }, message_id: 2, text: '/status', from: { id: 7 } });
+    const call = mockT.send.mock.calls.find(
+      (c) => typeof c[1] === 'string' && c[1].includes('acp-connector')
+    );
+    expect(call).toBeDefined();
+    const userLine = (call?.[1] as string)?.split('\n').find((l) => l.startsWith('👤'));
+    expect(userLine).toBe('👤 last user msg 5m ago');
+  });
+
+  it('/status omits the user-message line when nothing was ever received', async () => {
+    const { bot } = createBot();
+    await bot.start();
+    await onMessage({ chat: { id: 123 }, message_id: 1, text: '/status', from: { id: 7 } });
+    const call = mockT.send.mock.calls.find(
+      (c) => typeof c[1] === 'string' && c[1].includes('acp-connector')
+    );
+    expect(call).toBeDefined();
+    const userLine = (call?.[1] as string)?.split('\n').find((l) => l.startsWith('👤'));
+    expect(userLine).toBeUndefined();
+  });
+
   it('stops re-sending typing indicators while a cancel is pending', async () => {
     const { bot, acp } = createBot({ streaming: false });
     await bot.start();

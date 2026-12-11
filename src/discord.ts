@@ -37,6 +37,8 @@ interface DiscordBotOpts {
   jobsSummary?: () => string | null;
   networkSummary?: () => string | null;
   transportsSummary?: () => string | null;
+  onUserMessageAt?: (ms: number) => void;
+  lastUserMessageAtMs?: number | null;
   /** Auto-cancel unanswered permission requests after this many ms (0 = never). */
   permissionTimeoutMs?: number;
   /** Ms before an ignored cancellation escalates to an agent restart. */
@@ -71,6 +73,8 @@ export class DiscordBot extends BaseBot {
     jobsSummary,
     networkSummary,
     transportsSummary,
+    onUserMessageAt,
+    lastUserMessageAtMs,
     permissionTimeoutMs,
     cancelTimeoutMs,
   }: DiscordBotOpts) {
@@ -92,6 +96,8 @@ export class DiscordBot extends BaseBot {
       jobsSummary,
       networkSummary,
       transportsSummary,
+      onUserMessageAt,
+      lastUserMessageAtMs,
       permissionTimeoutMs,
       cancelTimeoutMs,
     });
@@ -231,7 +237,11 @@ export class DiscordBot extends BaseBot {
       return;
     }
 
-    if (await this._handleBuiltinCommand(text, channelId)) return;
+    // Noted after builtin dispatch so /status reports the last message
+    // *before this command* — otherwise every check would read "just now".
+    const handledBuiltin = await this._handleBuiltinCommand(text, channelId);
+    this._noteUserMessage();
+    if (handledBuiltin) return;
 
     // Handle attachments (images, files)
     const raw = msg.raw as Message | undefined;

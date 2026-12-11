@@ -53,6 +53,7 @@ export interface PlatformBot {
     busySince: string | null;
     queueLen: number;
     lastTurnEndAt: string | null;
+    lastUserMessageAt: string | null;
     cancelPending: boolean;
     /** Polling supervision state — present on platforms with a poll pump (Telegram). */
     pollingState?: 'ok' | 'degraded' | 'error';
@@ -94,6 +95,8 @@ interface BridgeBotOpts {
   jobsSummary?: () => string | null;
   networkSummary?: () => string | null;
   transportsSummary?: () => string | null;
+  onUserMessageAt?: (ms: number) => void;
+  lastUserMessageAtMs?: number | null;
   /** Auto-cancel unanswered permission requests after this many ms (0 = never). */
   permissionTimeoutMs?: number;
   /** Ms before an ignored cancellation escalates to an agent restart. */
@@ -150,6 +153,8 @@ export class BridgeBot extends BaseBot {
     jobsSummary,
     networkSummary,
     transportsSummary,
+    onUserMessageAt,
+    lastUserMessageAtMs,
     permissionTimeoutMs,
     cancelTimeoutMs,
   }: BridgeBotOpts) {
@@ -173,6 +178,8 @@ export class BridgeBot extends BaseBot {
       jobsSummary,
       networkSummary,
       transportsSummary,
+      onUserMessageAt,
+      lastUserMessageAtMs,
       permissionTimeoutMs,
       cancelTimeoutMs,
     });
@@ -351,6 +358,7 @@ export class BridgeBot extends BaseBot {
     }
 
     if (!text && msg.media) {
+      this._noteUserMessage();
       if (!this.mediaHandler) {
         await this.transport.send(chatId, 'Media no soportado');
         return;
@@ -359,7 +367,11 @@ export class BridgeBot extends BaseBot {
       return;
     }
 
-    if (await this._handleBuiltinCommand(text, chatId)) return;
+    // Noted after builtin dispatch so /status reports the last message
+    // *before this command* — otherwise every check would read "just now".
+    const handledBuiltin = await this._handleBuiltinCommand(text, chatId);
+    this._noteUserMessage();
+    if (handledBuiltin) return;
 
     if (!text || text.trim() === '') return;
 

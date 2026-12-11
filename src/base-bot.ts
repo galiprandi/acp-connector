@@ -65,6 +65,12 @@ export interface BaseBotOpts {
   /** Optional bridge-aggregated transport summary for /status — without it
    *  the bot falls back to its own transport health. */
   transportsSummary?: () => string | null;
+  /** Fired on every inbound user message (allowed chats) — the bridge uses
+   *  it to persist lastUserMessageAt across restarts. */
+  onUserMessageAt?: (ms: number) => void;
+  /** Seed for the in-memory lastUserMessageAt — the persisted bridge-wide
+   *  value at boot, so /status and /health survive restarts. */
+  lastUserMessageAtMs?: number | null;
   /** Auto-cancel unanswered permission requests after this many ms (0 = never). */
   permissionTimeoutMs?: number;
   /**
@@ -167,8 +173,13 @@ export abstract class BaseBot implements PlatformBot {
   protected cancelState: { requestedAt: number; timer: NodeJS.Timeout } | null;
   protected busySince: number | null;
   protected lastTurnEndAt: number | null;
+  /** Last inbound user message (allowed chats), ms epoch — seeded from the
+   *  persisted bridge-wide value at boot, advanced on every user message. */
+  protected lastUserMessageAtMs: number | null;
   /** Most recent prompt-processing failure — surfaced by /status. */
   private lastError: { message: string; at: number } | null;
+  /** Persistence hook fired on every inbound user message. */
+  protected onUserMessageAt?: (ms: number) => void;
   /** Transport health for /status — subclasses with a transport override it. */
   transportHealth?(): TransportHealth;
 
@@ -195,6 +206,8 @@ export abstract class BaseBot implements PlatformBot {
     jobsSummary,
     networkSummary,
     transportsSummary,
+    onUserMessageAt,
+    lastUserMessageAtMs,
     permissionTimeoutMs,
     cancelTimeoutMs,
   }: BaseBotOpts) {
@@ -242,6 +255,8 @@ export abstract class BaseBot implements PlatformBot {
     this.cancelState = null;
     this.busySince = null;
     this.lastTurnEndAt = null;
+    this.onUserMessageAt = onUserMessageAt;
+    this.lastUserMessageAtMs = lastUserMessageAtMs ?? null;
   }
 
   abstract start(): Promise<void>;
@@ -368,12 +383,22 @@ export abstract class BaseBot implements PlatformBot {
    * Health snapshot for /health aggregation — busy state, queue depth and
    * cancel-pending as observed from inside the queue machine.
    */
+  /** Stamp an inbound user message: in-memory for /status + /health, and
+   *  the injected hook persists it bridge-wide. Only allowed-chat traffic
+   *  reaches this — injected prompts (jobs/http/a2a) are not user messages. */
+  protected _noteUserMessage(): void {
+    const ms = Date.now();
+    this.lastUserMessageAtMs = ms;
+    this.onUserMessageAt?.(ms);
+  }
+
   getHealthInfo(): {
     platform: string;
     busy: boolean;
     busySince: string | null;
     queueLen: number;
     lastTurnEndAt: string | null;
+    lastUserMessageAt: string | null;
     cancelPending: boolean;
     pollingState?: 'ok' | 'degraded' | 'error';
     lastSuccessfulPollAt?: string | null;
@@ -388,6 +413,8 @@ export abstract class BaseBot implements PlatformBot {
       queueLen: this.queue.length,
       lastTurnEndAt:
         this.lastTurnEndAt === null ? null : new Date(this.lastTurnEndAt).toISOString(),
+      lastUserMessageAt:
+        this.lastUserMessageAtMs === null ? null : new Date(this.lastUserMessageAtMs).toISOString(),
       cancelPending: this.cancelState !== null,
       // Polling supervision flattens into the platform entry so fleet
       // checks parse one object per platform — no secrets, just
@@ -724,6 +751,14 @@ export abstract class BaseBot implements PlatformBot {
       }
       parts.push(`queue ${this.queue.length}`);
       lines.push(parts.join(' · '));
+    }
+
+    // Last user message — the liveness signal operators actually ask
+    // about ("is anyone talking to it?"). Seeded from persisted state, so
+    // it survives restarts; omitted when no message was ever seen.
+    if (this.lastUserMessageAtMs !== null) {
+      const age = this._formatSessionAge(new Date(this.lastUserMessageAtMs).toISOString());
+      lines.push(`👤 last user msg ${age}`);
     }
 
     // Model line — configOptions matched by category with well-known id
