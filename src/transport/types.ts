@@ -33,15 +33,22 @@ export const err = <T>(error: TransportError): Result<T> => [error, null];
 
 export type ChatId = number | string;
 
+export interface KeyboardButton {
+  text: string;
+  callback_data: string;
+  style?: 'primary' | 'success' | 'danger';
+}
+
+/** Inline keyboard rows: one array per row. */
+export type Keyboard = KeyboardButton[][];
+
 export interface SendOpts {
   /** 'Markdown' | 'HTML' | undefined (plain text). */
   parseMode?: string;
   /** Reply-thread this message to an existing one. */
   replyToId?: ChatId;
-  /** Inline keyboard rows: [[{text, callback_data}], ...] — `style` is honored only by platforms with button styles (Discord). */
-  keyboard?: Array<
-    Array<{ text: string; callback_data: string; style?: 'primary' | 'success' | 'danger' }>
-  >;
+  /** Inline keyboard rows — `style` is honored only by platforms with button styles (Discord). */
+  keyboard?: Keyboard;
   /** Caption for file sends (platform-capped by the transport). */
   caption?: string;
   /**
@@ -129,6 +136,8 @@ export interface TransportHealth {
  */
 export interface PlatformTransport {
   readonly platform: string;
+  /** Feature capabilities — buttons when the platform renders inline keyboards. */
+  readonly capabilities?: { buttons?: boolean };
   start(handlers: TransportEventHandlers): Promise<void>;
   stop(): void;
   send(chatId: ChatId, text: string, opts?: SendOpts): Promise<Result<SendResult>>;

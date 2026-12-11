@@ -263,6 +263,7 @@ This ensures features degrade gracefully when an agent doesn't support them. Non
 
 1. Full suite green (`pnpm test`) + lint + typecheck — zero tolerance, no skipped tests
 2. `pnpm test:matrix` — the real-agent matrix (devin/opencode/dsh/agy) covering the command surface, prompts and resume
+2.5. `ACP_TURN_HARNESS=1 pnpm vitest run test/e2e/turn-harness` — the full-turn live harness (real agent + real Telegram API): mandatory when touching anything in the streaming/draft/update-consumption path
 3. Targeted `AcpClient` smoke for surface the matrix doesn't cover (MCP tools, A2A, media, permissions) — mandatory flows: `session/new` (fresh), `session/load`/`session/resume` (existing sessionId — this is where 0.11.0 regressed: missing `mcpServers` rejected by devin acp), `session/prompt`, and any touched feature
 4. Only then bump version, tag, and release
 

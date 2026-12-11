@@ -230,22 +230,22 @@
 ## Module: BridgeBot
 - /config <boolean> true sets a boolean option
 - /config <boolean> with non-boolean value sends hint
+- /config <id> <filter> with a single match applies it directly
+- /config <id> <filter> with multiple matches lists them and numbers pick from it
+- /config <id> <filter> with no match reports the total
 - /config <id> <n> out of range reports the list size
 - /config <id> <n> sets the option by list index
-- /config <id> <unknown value> sends available values
-- /config <id> <value> sets the option
+- /config <id> <value> sets the option by exact value
 - /config <id> lists the option values numbered with current marker
-- /config <unknown> sends available option ids
-- /config lists all config options with current values
+- /config <unknown> reports the unknown option
+- /config lists all config options with semantic icons and display values
 - /config mode <id> switches mode via set_mode
-- /config mode <n> switches mode by index
-- /config mode <unknown> sends available values
-- /config mode lists modes as a synthetic option
+- /config mode <n> switches mode by index against the last shown list
+- /config mode <n> without a shown list asks for one
+- /config mode <unknown> reports no match
+- /config mode lists modes as a synthetic picker
 - /config mode on error sends error message
 - /config mode when no modes available reports unknown option
-- /config model <n> sets the model by list index
-- /config model <value> sets the model
-- /config model without value lists model options
 - /config on error sends error message
 - /config with no config options and no modes sends message
 - /help shows only bridge commands, not agent-advertised ones
@@ -412,6 +412,22 @@
 - persists only the clean response at turn end
 - sends an empty draft at turn start (native Thinking…)
 - streams composed sections into the draft, not a real message
+
+## Module: interactive UI (buttons)
+- /config mode renders picker buttons with ✓ on the current and a Back row
+- /config renders a compact drill-down menu with current values
+- jobs back tap re-renders the list menu in place
+- jobs drill-down: open detail, toggle, two-tap delete
+- stale picker taps answer with an expired toast and do not set anything
+- tapping a config menu entry drills into the picker in place
+- tapping a config menu entry with many values sends the text list as a new message
+- tapping a picker value sets it and edits the message to the confirmation
+- unauthorized users in groups cannot tap ui buttons
+
+## Module: /stop transient drafts
+- falls back to a message when the draft send fails
+- stop requested rides the native draft when the platform has one
+- without drafts the transient note is a plain message
 
 ## Module: jobs api — create
 - creates cron jobs from "every" and "expr"
@@ -693,7 +709,15 @@
 - counts jobs by trigger kind and names the soonest one-shot
 - returns null when there are no enabled jobs
 
+## Module: cron timezone semantics
+- detail renders the schedule and next fire consistently in operator time
+- matches wall-clock fields in the job timezone, not the host zone
+- shifts weekday patterns correctly across the week boundary
+
 ## Module: /jobs command
+- /jobs <n|name> opens the detail sheet instead of running
+- /jobs detail of a paused job offers resume
+- /jobs detail renders cron-to-human and next fire
 - accepts explicit offsets without a timezone
 - adds a named manual job: /jobs add as deploy manual <prompt>
 - adds a raw cron job: /jobs add 0 9 * * 1-5 standup
@@ -706,6 +730,14 @@
 - resolves naive absolute times only with a configured timezone
 - runs jobs by number (cached list) and by name
 - toggles and removes jobs by ref
+
+## Module: jobs interactive rendering (buttons)
+- detail renders action buttons and two-tap delete confirm
+- falls back to the numbered text list when > 6 jobs
+- paused detail offers Resume instead of Pause
+- paused jobs carry the ⏸ marker in their button label
+- renders a compact menu with drill-down callbacks when ≤ 6 jobs
+- without buttons the detail keeps the text footer and no keyboard
 
 ## Module: logger
 - child context merges and omits undefined values

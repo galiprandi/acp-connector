@@ -9,6 +9,7 @@ import {
   JobManager,
   MAX_AGENT_JOBS,
   needsExplicitTimezone,
+  nextCronFire,
   parseWhenTime,
 } from '../src/jobs.js';
 import { StateStore } from '../src/state.js';
@@ -30,7 +31,7 @@ const sendMessage = async (chatId: number | string, text: string) => {
   messages.push({ chatId, text });
 };
 
-function makeManager(opts: { timezone?: string } = {}): JobManager {
+function makeManager(opts: { timezone?: string; buttons?: boolean } = {}): JobManager {
   return new JobManager({
     store,
     allowedChatIds: [12345],
@@ -39,6 +40,7 @@ function makeManager(opts: { timezone?: string } = {}): JobManager {
     timezone: opts.timezone,
     canDeliver: () => canDeliverFlag,
     now: () => nowMs,
+    buttons: opts.buttons,
   });
 }
 
@@ -412,6 +414,35 @@ describe('JobManager.summary', () => {
   });
 });
 
+describe('cron timezone semantics', () => {
+  const TUCUMAN = 'America/Argentina/Tucuman'; // UTC-3, no DST
+
+  it('matches wall-clock fields in the job timezone, not the host zone', () => {
+    // nowMs fixed: 2026-11-17T15:00Z = 12:00 in Tucuman. A daily 9am job
+    // already fired today in Tucuman, so the next fire is Nov 18 09:00
+    // local = 12:00Z — independent of the host machine zone.
+    const ms = nextCronFire('0 9 * * *', nowMs, TUCUMAN);
+    expect(ms).toBe(Date.parse('2026-11-18T12:00:00.000Z'));
+  });
+
+  it('shifts weekday patterns correctly across the week boundary', () => {
+    // weekdays 11:45 Tucuman — Mon Nov 17 12:00 local, already fired →
+    // Tue Nov 18 11:45 local = 14:45Z.
+    const ms = nextCronFire('45 11 * * 1-5', nowMs, TUCUMAN);
+    expect(ms).toBe(Date.parse('2026-11-18T14:45:00.000Z'));
+  });
+
+  it('detail renders the schedule and next fire consistently in operator time', () => {
+    const m = makeManager({ timezone: TUCUMAN });
+    const j = m.create({ prompt: 'p', trigger: { kind: 'cron', expr: '0 9 * * *' }, name: 'd' });
+    const { text } = m.renderDetail(j);
+    // `0 9` means 9am operator time — both lines agree in that zone
+    expect(text).toContain('⚙️ daily 09:00');
+    expect(text).toMatch(/📅 next .+09:00/);
+    expect(text).not.toContain('UTC');
+  });
+});
+
 describe('/jobs command', () => {
   it('lists jobs with numbers and kind icons', async () => {
     const m = makeManager({ timezone: 'America/Argentina/Tucuman' });
@@ -424,13 +455,13 @@ describe('/jobs command', () => {
     messages = [];
     await m.handleCommand('/jobs', 12345);
     const text = messages[0]?.text ?? '';
-    expect(text).toContain('⏰');
-    expect(text).toContain('🔁');
-    expect(text).toContain('⚡');
-    expect(text).toContain('`logs`');
-    expect(text).toContain('`deploy`');
-    expect(text).toContain('1.');
-    expect(text).toContain('3.');
+    expect(text).toContain('⏰ Jobs (3)');
+    expect(text).toContain('1. 👤');
+    expect(text).toContain('logs');
+    expect(text).toContain('deploy · manual');
+    expect(text).toContain('`0 * * * *`'); // complex cron falls back to raw expr
+    expect(text).toContain('_open:_ /jobs 1');
+    expect(text).not.toContain('🔁');
   });
 
   it('adds a relative one-shot job: /jobs add in 20m <prompt>', async () => {
@@ -442,7 +473,8 @@ describe('/jobs command', () => {
       new Date(nowMs + 20 * 60_000).toISOString()
     );
     expect(job?.prompt).toBe('check the oven');
-    expect(messages.at(-1)?.text).toContain('✅');
+    expect(messages.at(-1)?.text).toContain('⏰');
+    expect(messages.at(-1)?.text).toContain('"check the oven"');
   });
 
   it('adds an interval job: /jobs add every 1h <prompt>', async () => {
@@ -508,10 +540,45 @@ describe('/jobs command', () => {
     await m.handleCommand('/jobs', 12345); // populate cache
     await m.handleCommand('/jobs run 2', 12345);
     expect(sent[0]?.text).toBe('second');
-    await m.handleCommand('/jobs two', 12345); // bare ref runs
-    expect(sent[1]?.text).toBe('second');
     await m.handleCommand('/jobs run one', 12345);
-    expect(sent[2]?.text).toBe('first');
+    expect(sent[1]?.text).toBe('first');
+  });
+
+  it('/jobs <n|name> opens the detail sheet instead of running', async () => {
+    const m = makeManager();
+    m.create({ prompt: 'deploy steps', trigger: { kind: 'manual' }, name: 'deploy' });
+    await m.handleCommand('/jobs', 12345); // populate cache
+    messages = [];
+    await m.handleCommand('/jobs 1', 12345);
+    const text = messages.at(-1)?.text ?? '';
+    expect(text).toContain('⏰ deploy');
+    expect(text).toContain('⚙️ manual');
+    expect(text).toContain('▶️ enabled');
+    expect(text).toContain('📄 "deploy steps"');
+    expect(text).toContain('_run:_ /jobs run deploy');
+    expect(text).toContain('_pause:_ /jobs toggle deploy');
+    expect(text).toContain('_delete:_ /jobs rm deploy');
+    expect(sent).toHaveLength(0); // nothing ran
+  });
+
+  it('/jobs detail renders cron-to-human and next fire', async () => {
+    const m = makeManager({ timezone: 'America/Argentina/Tucuman' });
+    m.create({ prompt: 'x', trigger: { kind: 'cron', expr: '0 3 * * *' }, name: 'backup' });
+    await m.handleCommand('/jobs backup', 12345);
+    const text = messages.at(-1)?.text ?? '';
+    expect(text).toContain('⚙️ daily 03:00');
+    expect(text).toContain('📅 next');
+  });
+
+  it('/jobs detail of a paused job offers resume', async () => {
+    const m = makeManager();
+    const j = m.create({ prompt: 'x', trigger: { kind: 'manual' }, name: 'j' });
+    m.toggle(j.id);
+    await m.handleCommand('/jobs j', 12345);
+    const text = messages.at(-1)?.text ?? '';
+    expect(text).toContain('⏸️ paused');
+    expect(text).toContain('_resume:_ /jobs toggle j');
+    expect(text).not.toContain('📅 next'); // paused jobs do not fire
   });
 
   it('toggles and removes jobs by ref', async () => {
@@ -523,14 +590,14 @@ describe('/jobs command', () => {
     expect(messages.at(-1)?.text).toContain('paused');
     await m.handleCommand('/jobs rm 1', 12345);
     expect(m.get(j.id)).toBeUndefined();
-    expect(messages.at(-1)?.text).toContain('removed');
+    expect(messages.at(-1)?.text).toContain('deleted');
   });
 
   it('requires a fresh /jobs list for numeric refs', async () => {
     const m = makeManager();
     m.create({ prompt: 'x', trigger: { kind: 'manual' }, name: 'j' });
     await m.handleCommand('/jobs run 1', 12345);
-    expect(messages[0]?.text).toContain('Run /jobs first');
+    expect(messages[0]?.text).toContain('run /jobs first');
   });
 
   it('ignores non-/jobs commands', async () => {
@@ -538,5 +605,74 @@ describe('/jobs command', () => {
     expect(await m.handleCommand('/jobsfoo', 1)).toBe(false);
     expect(await m.handleCommand('/status', 1)).toBe(false);
     expect(await m.handleCommand('hello', 1)).toBe(false);
+  });
+});
+
+describe('jobs interactive rendering (buttons)', () => {
+  it('renders a compact menu with drill-down callbacks when ≤ 6 jobs', async () => {
+    const m = makeManager({ buttons: true });
+    m.create({ prompt: 'x', trigger: { kind: 'cron', expr: '0 3 * * *' }, name: 'backup' });
+    m.create({ prompt: 'y', trigger: { kind: 'manual' }, name: 'deploy' });
+    const r = m.renderList();
+    expect(r.text).toBe('⏰ Jobs · tap to manage');
+    const flat = r.keyboard?.flat() ?? [];
+    expect(flat).toHaveLength(2);
+    expect(flat[0]?.text).toBe('backup · daily 03:00');
+    expect(flat[0]?.callback_data).toMatch(/^ui:jo:/);
+    expect(flat[1]?.text).toBe('deploy · manual');
+  });
+
+  it('falls back to the numbered text list when > 6 jobs', async () => {
+    const m = makeManager({ buttons: true });
+    for (let i = 0; i < 7; i++) {
+      m.create({ prompt: `p${i}`, trigger: { kind: 'manual' }, name: `j${i}` });
+    }
+    const r = m.renderList();
+    expect(r.text).toContain('⏰ Jobs (7)');
+    expect(r.text).toContain('7. 👤 j6 · manual');
+    expect(r.keyboard).toBeUndefined();
+  });
+
+  it('paused jobs carry the ⏸ marker in their button label', async () => {
+    const m = makeManager({ buttons: true });
+    const j = m.create({ prompt: 'x', trigger: { kind: 'manual' }, name: 'night' });
+    m.toggle(j.id);
+    const r = m.renderList();
+    expect(r.keyboard?.flat()[0]?.text).toContain('⏸');
+  });
+
+  it('detail renders action buttons and two-tap delete confirm', async () => {
+    const m = makeManager({ buttons: true });
+    const j = m.create({ prompt: 'dump postgres', trigger: { kind: 'manual' }, name: 'backup' });
+    const r = m.renderDetail(j);
+    expect(r.text).not.toContain('_run:_'); // buttons replace the footer
+    const rows = r.keyboard ?? [];
+    const flat = rows.flat();
+    expect(flat.find((b) => b.text === '⚡ Run now')?.callback_data).toBe(`ui:jr:${j.id}`);
+    expect(flat.find((b) => b.text === '⏸️ Pause')?.callback_data).toBe(`ui:jt:${j.id}`);
+    expect(flat.find((b) => b.text === '🗑 Delete')?.callback_data).toBe(`ui:jd:${j.id}`);
+    expect(flat.find((b) => b.text === '◀ Back')?.callback_data).toBe('ui:jb');
+
+    const confirm = m.renderDetail(j, true);
+    const cflat = confirm.keyboard?.flat() ?? [];
+    expect(cflat.find((b) => b.text === '🗑 Confirm delete')?.callback_data).toBe(`ui:jc:${j.id}`);
+    expect(cflat.find((b) => b.text === '⚡ Run now')).toBeUndefined();
+  });
+
+  it('paused detail offers Resume instead of Pause', async () => {
+    const m = makeManager({ buttons: true });
+    const j = m.create({ prompt: 'x', trigger: { kind: 'manual' }, name: 'j' });
+    m.toggle(j.id);
+    const r = m.renderDetail(m.get(j.id) as never);
+    expect(r.keyboard?.flat().find((b) => b.text === '▶️ Resume')).toBeDefined();
+    expect(r.keyboard?.flat().find((b) => b.text === '⏸️ Pause')).toBeUndefined();
+  });
+
+  it('without buttons the detail keeps the text footer and no keyboard', async () => {
+    const m = makeManager({ buttons: false });
+    const j = m.create({ prompt: 'x', trigger: { kind: 'manual' }, name: 'backup' });
+    const r = m.renderDetail(j);
+    expect(r.keyboard).toBeUndefined();
+    expect(r.text).toContain('_run:_ /jobs run backup');
   });
 });

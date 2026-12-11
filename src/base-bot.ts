@@ -9,10 +9,19 @@ import { type AcpClient, BRIDGE_VERSION } from './acp-client.js';
 import type { AliasDirectory } from './aliases.js';
 import type { PlatformBot, PromptSource } from './bot.js';
 import { identityPrefix, type SenderInfo } from './identity.js';
-import { systemTimezone } from './jobs.js';
+import { type JobManager, systemTimezone, tzOffsetMs } from './jobs.js';
 import { log } from './logger.js';
 import type { MediaHandler } from './media.js';
-import type { TransportHealth } from './transport/types.js';
+import type { InboundCallback, Keyboard, TransportHealth } from './transport/types.js';
+import {
+  errorLine,
+  filterRows,
+  footerLine,
+  optionIcon,
+  type PickerRow,
+  renderPickerList,
+  truncPrompt,
+} from './ui.js';
 import type { WebhookEmitter } from './webhooks.js';
 
 const STREAM_BATCH_MS = 800;
@@ -60,6 +69,8 @@ export interface BaseBotOpts {
   timezone?: string;
   /** Optional one-line job summary for /status (JobManager.summary). */
   jobsSummary?: () => string | null;
+  /** JobManager — powers the interactive /jobs drill-down callbacks. */
+  jobs?: JobManager;
   /** Optional one-line A2A summary for /status (peer counts). */
   networkSummary?: () => string | null;
   /** Optional bridge-aggregated transport summary for /status — without it
@@ -161,6 +172,8 @@ export abstract class BaseBot implements PlatformBot {
   /** Last /sessions listing — lets /session <n> resolve numbers to ids. */
   private lastSessionList: { sessions: SessionInfo[]; at: number } | null;
   protected jobsSummary?: () => string | null;
+  /** JobManager for interactive /jobs callbacks. */
+  protected jobs?: JobManager;
   protected networkSummary?: () => string | null;
   protected transportsSummary?: () => string | null;
   /** Outbound event webhooks — null when none are configured. */
@@ -203,6 +216,7 @@ export abstract class BaseBot implements PlatformBot {
     platformName = 'unknown',
     aliases = null,
     timezone,
+    jobs,
     jobsSummary,
     networkSummary,
     transportsSummary,
@@ -247,6 +261,7 @@ export abstract class BaseBot implements PlatformBot {
     this.lastUserChannelId = null;
     this.lastSessionList = null;
     this.jobsSummary = jobsSummary;
+    this.jobs = jobs;
     this.networkSummary = networkSummary;
     this.transportsSummary = transportsSummary;
     this.lastError = null;
@@ -270,9 +285,24 @@ export abstract class BaseBot implements PlatformBot {
    * continuations are threaded as replies to the first chunk when the
    * platform supports it.
    */
-  async sendMessage(chatId: number | string, text: string): Promise<void> {
+  async sendMessage(
+    chatId: number | string,
+    text: string,
+    keyboard?: import('./transport/types.js').Keyboard
+  ): Promise<void> {
     if (!this.ownsChat(chatId)) {
       log.warn(`dropping sendMessage to foreign chat ${this._maskId(chatId)} — not in allowlist`);
+      return;
+    }
+    if (keyboard && this._supportsButtons()) {
+      const chunks = this._chunkText(text);
+      let replyToId: number | string | undefined;
+      for (const chunk of chunks.slice(0, -1)) {
+        const sent = await this._sendPlatformMessage(chatId, chunk, replyToId);
+        replyToId = sent?.messageId ?? replyToId;
+      }
+      const last = chunks.at(-1);
+      if (last !== undefined) await this._sendButtons(chatId, last, keyboard);
       return;
     }
     const chunks = this._chunkText(text);
@@ -314,6 +344,51 @@ export abstract class BaseBot implements PlatformBot {
     text: string,
     replyToId?: number | string
   ): Promise<{ messageId?: number | string } | undefined>;
+
+  // ---------------------------------------------------------- interactive UI
+
+  /**
+   * True when the platform renders inline keyboards — drives the ≤ 6
+   * interactive representation rule across /config and /jobs. Platforms
+   * override; the base default is the text fallback.
+   */
+  protected _supportsButtons(): boolean {
+    return false;
+  }
+
+  /** Public probe for bridge wiring (JobManager buttons flag). */
+  get uiButtons(): boolean {
+    return this._supportsButtons();
+  }
+
+  /**
+   * Send one message with an inline keyboard. Base fallback drops the
+   * keyboard and sends plain text — platforms with buttons override.
+   */
+  protected async _sendButtons(
+    channelId: number | string,
+    text: string,
+    _keyboard?: Keyboard
+  ): Promise<{ messageId?: number | string } | undefined> {
+    await this.sendMessage(channelId, text);
+    return undefined;
+  }
+
+  /**
+   * Edit a message in place, optionally replacing its keyboard — the
+   * drill-down navigation primitive. Base fallback sends a new message.
+   */
+  protected async _editButtons(
+    channelId: number | string,
+    _messageId: number | string,
+    text: string,
+    _keyboard?: Keyboard
+  ): Promise<void> {
+    await this.sendMessage(channelId, text);
+  }
+
+  /** Toast/ack for a callback tap — platforms override, base is a noop. */
+  protected async _answerCallback(_callbackId: string, _text?: string): Promise<void> {}
 
   protected abstract _sendNewMessage(text: string): Promise<{ messageId: number | string }>;
   protected abstract _editMessage(messageId: number | string, text: string): Promise<void>;
@@ -484,15 +559,18 @@ export abstract class BaseBot implements PlatformBot {
 
   private async _handleNewSession(channelId: string | number): Promise<boolean> {
     if (this.busy) {
-      await this.sendMessage(channelId, 'Cannot start new session while busy. Use /stop first.');
+      await this.sendMessage(channelId, errorLine('Agent is busy', '/stop first, then retry'));
       return true;
     }
     try {
       const newId = await this.acp.newSession();
-      await this.sendMessage(channelId, `🆕 New session started: \`${newId}\``);
+      await this.sendMessage(channelId, `💬 New session · ${newId}`);
       log.info(`🆕 new session: ${newId}`);
     } catch (err) {
-      await this.sendMessage(channelId, `Failed to create session: ${(err as Error).message}`);
+      await this.sendMessage(
+        channelId,
+        errorLine('Failed to create session', (err as Error).message)
+      );
     }
     return true;
   }
@@ -505,21 +583,29 @@ export abstract class BaseBot implements PlatformBot {
       const sessions = await this.acp.listSessions();
       this.lastSessionList = { sessions, at: Date.now() };
       if (sessions.length === 0) {
-        await this.sendMessage(channelId, 'No sessions available.');
+        await this.sendMessage(channelId, '💬 No sessions · /sessions new');
         return true;
       }
       const lines = sessions.map((s, i) => {
-        const title = s.title?.trim() || s.sessionId.slice(0, 12);
-        const age = s.updatedAt ? ` — ${this._formatSessionAge(s.updatedAt)}` : '';
-        const marker = s.sessionId === this.acp.sessionId ? '▶ ' : '  ';
-        return `${marker}${i + 1}. ${title}${age}`;
+        const raw = s.title?.trim() || s.sessionId.slice(0, 12);
+        const title = raw.length > 32 ? `${raw.slice(0, 32)}…` : raw;
+        const mark = s.sessionId === this.acp.sessionId ? ' ✓' : '';
+        const age = s.updatedAt ? ` · ${this._formatSessionAge(s.updatedAt)}` : '';
+        return `${i + 1}. ${title}${mark}${age}`;
       });
       await this.sendMessage(
         channelId,
-        `*Sessions:*\n${lines.join('\n')}\n\n/sessions new — fresh · /sessions \`<n|id>\` — switch · /sessions rm \`<id>\` — delete`
+        [
+          `💬 Sessions (${sessions.length})`,
+          '',
+          ...lines,
+          '',
+          footerLine('new', '/sessions new'),
+          footerLine('switch', '/sessions 2'),
+        ].join('\n')
       );
     } catch (err) {
-      await this.sendMessage(channelId, `Cannot list sessions: ${(err as Error).message}`);
+      await this.sendMessage(channelId, errorLine('Cannot list sessions', (err as Error).message));
     }
     return true;
   }
@@ -529,7 +615,7 @@ export abstract class BaseBot implements PlatformBot {
     const then = Date.parse(iso);
     if (Number.isNaN(then)) return '';
     const mins = Math.floor((Date.now() - then) / 60000);
-    if (mins < 1) return 'just now';
+    if (mins < 1) return 'now';
     if (mins < 60) return `${mins}m ago`;
     const hours = Math.floor(mins / 60);
     if (hours < 24) return `${hours}h ago`;
@@ -549,12 +635,12 @@ export abstract class BaseBot implements PlatformBot {
       const fresh =
         cached && Date.now() - cached.at < BaseBot.SESSION_LIST_TTL_MS ? cached.sessions : null;
       if (!fresh) {
-        return { error: 'Run /sessions first to get a numbered list.' };
+        return { error: errorLine('No list in context', 'run /sessions first') };
       }
       const idx = Number.parseInt(arg, 10) - 1;
       const hit = fresh[idx];
       if (!hit) {
-        return { error: `No session #${arg} — run /sessions to see ${fresh.length} entries.` };
+        return { error: errorLine(`No session #${arg}`, `${fresh.length} in the last list`) };
       }
       return { id: hit.sessionId };
     }
@@ -563,11 +649,14 @@ export abstract class BaseBot implements PlatformBot {
 
   private async _handleSwitchSession(channelId: string | number, arg: string): Promise<boolean> {
     if (!arg) {
-      await this.sendMessage(channelId, 'Usage: /sessions `<n>` or /sessions `<id>`');
+      await this.sendMessage(
+        channelId,
+        errorLine('Missing session', '/sessions <n> or /sessions <id>')
+      );
       return true;
     }
     if (this.busy) {
-      await this.sendMessage(channelId, 'Cannot switch session while busy. Use /stop first.');
+      await this.sendMessage(channelId, errorLine('Agent is busy', '/stop first, then retry'));
       return true;
     }
     const resolved = this._resolveSessionArg(arg);
@@ -577,17 +666,20 @@ export abstract class BaseBot implements PlatformBot {
     }
     try {
       const id = await this.acp.loadSession(resolved.id);
-      await this.sendMessage(channelId, `🔄 Switched to session: \`${id}\``);
+      await this.sendMessage(channelId, `💬 Switched · ${id}`);
       log.info(`🔄 switched to session: ${id}`);
     } catch (err) {
-      await this.sendMessage(channelId, `Failed to switch session: ${(err as Error).message}`);
+      await this.sendMessage(
+        channelId,
+        errorLine('Failed to switch session', (err as Error).message)
+      );
     }
     return true;
   }
 
   private async _handleDeleteSession(channelId: string | number, arg: string): Promise<boolean> {
     if (!arg) {
-      await this.sendMessage(channelId, 'Usage: /sessions rm `<id>`');
+      await this.sendMessage(channelId, errorLine('Missing session', '/sessions rm <n|id>'));
       return true;
     }
     // Numeric refs resolve against the cached /sessions list too.
@@ -603,16 +695,19 @@ export abstract class BaseBot implements PlatformBot {
     if (target === this.acp.sessionId) {
       await this.sendMessage(
         channelId,
-        'Cannot delete the active session. Use /sessions new first.'
+        errorLine('Cannot delete the active session', '/sessions new first')
       );
       return true;
     }
     try {
       await this.acp.deleteSession(target);
-      await this.sendMessage(channelId, `🗑 Deleted session: \`${target}\``);
+      await this.sendMessage(channelId, `💬 Deleted · ${target}`);
       log.info(`🗑 deleted session: ${target}`);
     } catch (err) {
-      await this.sendMessage(channelId, `Failed to delete session: ${(err as Error).message}`);
+      await this.sendMessage(
+        channelId,
+        errorLine('Failed to delete session', (err as Error).message)
+      );
     }
     return true;
   }
@@ -630,7 +725,7 @@ export abstract class BaseBot implements PlatformBot {
       this.queue = [];
       await this.sendMessage(
         channelId,
-        count === 0 ? 'Queue is already empty.' : `🗑 Cleared ${count} queued prompt(s).`
+        count === 0 ? '📥 Queue is already empty' : `📥 Cleared ${count} queued prompt(s)`
       );
       return true;
     }
@@ -638,30 +733,36 @@ export abstract class BaseBot implements PlatformBot {
     if (sub === 'rm' || sub === 'cancel') {
       const idx = parseInt(arg.split(/\s+/)[1] ?? '', 10);
       if (Number.isNaN(idx) || idx < 1 || idx > this.queue.length) {
-        await this.sendMessage(channelId, 'Usage: /queue rm `<position>`');
+        await this.sendMessage(
+          channelId,
+          errorLine(`No queued prompt #${arg.split(/\s+/)[1] ?? ''}`, '/queue to list')
+        );
         return true;
       }
       const [removed] = this.queue.splice(idx - 1, 1);
       if (removed.queuedReaction && removed.messageId !== undefined) {
         this._clearQueuedReaction(removed.channelId, removed.messageId).catch(() => {});
       }
-      const preview = removed.text.slice(0, 60).replace(/\n/g, ' ');
-      await this.sendMessage(
-        channelId,
-        `🗑 Cancelled queued prompt ${idx}: ${preview}${removed.text.length > 60 ? '…' : ''}`
-      );
+      await this.sendMessage(channelId, `📥 Cancelled ${idx} · ${truncPrompt(removed.text)}`);
       return true;
     }
 
     if (this.queue.length === 0) {
-      await this.sendMessage(channelId, 'Queue is empty.');
+      await this.sendMessage(channelId, '📥 Queue is empty');
       return true;
     }
-    const lines = this.queue.map((item, i) => {
-      const preview = item.text.slice(0, 60).replace(/\n/g, ' ');
-      return `${i + 1}. ${preview}${item.text.length > 60 ? '…' : ''}`;
-    });
-    await this.sendMessage(channelId, `*Queued prompts:*\n${lines.join('\n')}`);
+    const lines = this.queue.map((item, i) => `${i + 1}. ${truncPrompt(item.text)}`);
+    await this.sendMessage(
+      channelId,
+      [
+        `📥 Queue (${this.queue.length})`,
+        '',
+        ...lines,
+        '',
+        footerLine('rm', '/queue rm 1'),
+        footerLine('clear', '/queue clear'),
+      ].join('\n')
+    );
     return true;
   }
 
@@ -674,24 +775,33 @@ export abstract class BaseBot implements PlatformBot {
    */
   private async _handleTimeCommand(channelId: string | number): Promise<boolean> {
     const now = new Date();
-    const fmt = (tz: string) =>
-      new Intl.DateTimeFormat('en-US', {
-        timeZone: tz,
-        weekday: 'short',
-        year: 'numeric',
-        month: 'short',
-        day: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-        timeZoneName: 'shortOffset',
-      }).format(now);
-    const hostTz = systemTimezone();
+    const primaryTz = this.timezone ?? systemTimezone();
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: primaryTz,
+      weekday: 'short',
+      month: 'short',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+      hour12: true,
+    }).formatToParts(now);
+    const pv = (type: string) => parts.find((p) => p.type === type)?.value ?? '';
+    const offsetMs = tzOffsetMs(primaryTz, now.getTime());
+    const offH = Math.trunc(offsetMs / 3600000);
+    const offM = Math.abs(Math.trunc((offsetMs % 3600000) / 60000));
+    const offLabel = `UTC${offH >= 0 ? '+' : '-'}${Math.abs(offH)}${offM ? `:${String(offM).padStart(2, '0')}` : ''}`;
+    const primary = `🕐 ${pv('weekday')} ${pv('month')} ${pv('day')}, ${pv('hour')}:${pv('minute')} ${pv('dayPeriod')} (${offLabel})`;
+    const utcTime = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'UTC',
+      hour: 'numeric',
+      minute: '2-digit',
+      hour12: true,
+    }).format(now);
     const lines = [
-      `🕐 Host:   ${fmt(hostTz)} — ${hostTz}`,
-      this.timezone
-        ? `⚙️ Config: ${fmt(this.timezone)} — ${this.timezone}`
-        : '⚙️ Config: (no timezone set — naive times are rejected)',
-      `🌐 UTC:    ${fmt('UTC')}`,
+      primary,
+      `Host · \`${systemTimezone()}\``,
+      this.timezone ? `Config · \`${this.timezone}\`` : 'Config · not set',
+      `UTC · ${utcTime}`,
     ];
     await this.sendMessage(channelId, lines.join('\n'));
     return true;
@@ -719,8 +829,10 @@ export abstract class BaseBot implements PlatformBot {
     }
     const entry = sessions?.find((s) => s.sessionId === id);
     const title = entry?.title?.trim();
-    const parts = [id];
-    if (title) parts.push(`"${title}"`);
+    // Title-first: on a phone the title IS the session; the raw id is the
+    // fallback when the agent lists none. Titles truncate at 32 chars.
+    const label = title ? (title.length > 32 ? `${title.slice(0, 32)}…` : title) : id.slice(0, 8);
+    const parts = [label];
     if (entry?.updatedAt) {
       const age = this._formatSessionAge(entry.updatedAt);
       if (age) parts.push(`active ${age}`);
@@ -763,25 +875,32 @@ export abstract class BaseBot implements PlatformBot {
 
     // Model line — configOptions matched by category with well-known id
     // fallbacks (agents name them differently: effort/thought_level/
-    // reasoning_effort are all the same knob).
+    // reasoning_effort are all the same knob). Values render as display
+    // names with their semantic icon: 🧠 SWE-2.1 · 🧭 Code · 💭 Medium
     const opts = this.acp.configOptions ?? [];
-    const pick = (cat: string, ids: string[]): string | null => {
-      const hit = opts.find(
-        (o) => (o as { category?: string }).category === cat || ids.includes(o.id)
-      );
-      const v = hit?.currentValue;
-      return v === undefined || v === null ? null : String(v);
+    const pickOpt = (cat: string, ids: string[]) =>
+      opts.find((o) => (o as { category?: string }).category === cat || ids.includes(o.id));
+    const displayOf = (o: SessionConfigOption | undefined): string | null => {
+      if (!o) return null;
+      if (o.type === 'boolean') return String(o.currentValue);
+      const match = this._configSelectOptions(o).find((x) => x.value === o.currentValue);
+      return match ? match.name : o.currentValue == null ? null : String(o.currentValue);
     };
-    const model = pick('model', ['model']);
-    const mode = pick('mode', ['mode']) ?? this.acp.modes?.currentModeId ?? null;
-    const thought = pick('thought_level', [
-      'thought_level',
-      'effort',
-      'reasoning_effort',
-      'reasoningEffort',
-    ]);
-    const modelParts = [model, mode, thought ? `thought ${thought}` : null].filter(Boolean);
-    if (modelParts.length > 0) lines.push(`🧠 ${modelParts.join(' · ')}`);
+    const model = displayOf(pickOpt('model', ['model']));
+    let mode = displayOf(pickOpt('mode', ['mode']));
+    if (!mode && this.acp.modes) {
+      const cur = this.acp.modes.currentModeId;
+      mode = this.acp.modes.availableModes?.find((m) => m.id === cur)?.name ?? cur ?? null;
+    }
+    const thought = displayOf(
+      pickOpt('thought_level', ['thought_level', 'effort', 'reasoning_effort', 'reasoningEffort'])
+    );
+    const modelParts = [
+      model ? `🧠 ${model}` : null,
+      mode ? `🧭 ${mode}` : null,
+      thought ? `💭 ${thought}` : null,
+    ].filter(Boolean);
+    if (modelParts.length > 0) lines.push(modelParts.join(' · '));
 
     // Agent identity — captured from the ACP initialize handshake.
     const info = this.acp.agentInfo;
@@ -799,7 +918,7 @@ export abstract class BaseBot implements PlatformBot {
     );
 
     // Session — id, title and last activity when the agent lists them.
-    lines.push(`🆔 ${await this._sessionStatusLabel()}`);
+    lines.push(`💬 ${await this._sessionStatusLabel()}`);
 
     // Transports — bridge-aggregated view when injected, own health otherwise.
     const summary = this.transportsSummary?.();
@@ -809,7 +928,7 @@ export abstract class BaseBot implements PlatformBot {
       const health = this.transportHealth?.();
       if (health) {
         const detail = health.lastError
-          ? ` (${health.lastError.kind} — ${health.lastError.message.slice(0, 80)}, ${this._formatSessionAge(new Date(health.lastError.at).toISOString())})`
+          ? ` (${health.lastError.kind} · ${health.lastError.message.slice(0, 80)}, ${this._formatSessionAge(new Date(health.lastError.at).toISOString())})`
           : '';
         lines.push(`📡 ${this.platformName} ${health.ok ? 'ok' : 'degraded'}${detail}`);
       }
@@ -878,76 +997,389 @@ export abstract class BaseBot implements PlatformBot {
     const syntheticMode = this._modeAsConfigOption();
     const options = [...realOptions, ...(syntheticMode ? [syntheticMode] : [])];
     if (options.length === 0) {
-      await this.sendMessage(channelId, 'No config options reported by the agent.');
+      await this.sendMessage(channelId, '⚙️ No config options reported by the agent');
       return true;
     }
 
     const [configId, ...rest] = args;
-    let value = rest.join(' ').trim();
+    const value = rest.join(' ').trim();
 
     if (!configId) {
-      const lines = options.map(
-        (o) => `  \`${o.id}\` (${o.name}) — ${this._configCurrentValue(o)}`
-      );
-      await this.sendMessage(channelId, `*Config options:*\n${lines.join('\n')}`);
+      const menu = this._renderConfigMenu(options);
+      await this._sendButtons(channelId, menu.text, menu.keyboard);
       return true;
     }
 
     const option = options.find((o) => o.id === configId);
     if (!option) {
-      const available = options.map((o) => o.id).join(', ');
-      await this.sendMessage(channelId, `Unknown option \`${configId}\`. Available: ${available}`);
+      await this.sendMessage(channelId, errorLine(`Unknown option "${configId}"`, 'try /config'));
       return true;
     }
 
+    const icon = optionIcon(option.id, (option as { category?: string }).category);
+
     if (!value) {
-      await this.sendMessage(channelId, this._formatConfigOptionDetail(option));
+      await this._sendConfigPicker(channelId, option, icon);
       return true;
     }
 
     if (option.type === 'boolean') {
       if (value !== 'true' && value !== 'false') {
-        await this.sendMessage(channelId, `Option \`${configId}\` is boolean. Use: true or false`);
+        await this.sendMessage(
+          channelId,
+          errorLine(`Option "${configId}" is boolean`, `${this._configCmd(configId)} true|false`)
+        );
         return true;
       }
+      await this._setConfigValue(channelId, option, value, syntheticMode, icon, value);
+      return true;
+    }
+
+    const rows = this._configRows(option);
+    let chosen: PickerRow | undefined;
+
+    if (/^\d+$/.test(value)) {
+      // Numbers always pick from the last shown list for this option.
+      const cached = this.lastConfigList.get(configId);
+      const fresh =
+        cached && Date.now() - cached.at < BaseBot.CONFIG_LIST_TTL_MS ? cached.rows : null;
+      if (!fresh) {
+        await this.sendMessage(
+          channelId,
+          errorLine('No list in context', `run ${this._configCmd(configId)} first`)
+        );
+        return true;
+      }
+      const hit = fresh[Number.parseInt(value, 10) - 1];
+      if (!hit) {
+        await this.sendMessage(
+          channelId,
+          errorLine(`No option #${value}`, `${fresh.length} in the last list`)
+        );
+        return true;
+      }
+      chosen = hit;
     } else {
-      // Bare numbers index into the displayed option list — same flattened
-      // order as _formatConfigOptionDetail, so "pick 2" always matches.
-      const selectOpts = this._configSelectOptions(option);
-      if (/^\d+$/.test(value)) {
-        const idx = Number.parseInt(value, 10) - 1;
-        const hit = selectOpts[idx];
-        if (!hit) {
+      const exact = rows.find((r) => r.value === value);
+      if (exact) {
+        chosen = exact;
+      } else {
+        const matches = filterRows(rows, value);
+        if (matches.length === 0) {
           await this.sendMessage(
             channelId,
-            `No option #${value} — run /config ${configId} to see ${selectOpts.length} entries.`
+            errorLine(`No match "${value}"`, `${rows.length} options, try another filter`)
           );
           return true;
         }
-        value = hit.value;
-      }
-      const match = selectOpts.find((o) => o.value === value);
-      if (!match) {
-        const available = selectOpts.map((o) => o.value).join(', ');
-        await this.sendMessage(channelId, `Unknown value \`${value}\`. Available: ${available}`);
-        return true;
+        if (matches.length === 1) {
+          // A single match applies directly, no listing (operator decision).
+          chosen = matches[0];
+        } else {
+          await this._sendConfigPicker(channelId, option, icon, matches, value);
+          return true;
+        }
       }
     }
 
+    await this._setConfigValue(channelId, option, chosen.value, syntheticMode, icon, chosen.name);
+    return true;
+  }
+
+  /** Cached picker lists per option id — `/config <id> <n>` resolves against them. */
+  private lastConfigList = new Map<string, { rows: PickerRow[]; at: number }>();
+  private static readonly CONFIG_LIST_TTL_MS = 10 * 60 * 1000;
+
+  private _cacheConfigList(id: string, rows: PickerRow[]): void {
+    this.lastConfigList.set(id, { rows, at: Date.now() });
+  }
+
+  /** `/config <id>` in footer-ready form, backticked when it has underscores. */
+  private _configCmd(id: string): string {
+    return `/config ${id.includes('_') ? `\`${id}\`` : id}`;
+  }
+
+  /**
+   * Config menu render. Interactive drill-down (one button per option,
+   * labels carry the current value) when the platform supports buttons
+   * and the menu fits the ≤ 6 rule; otherwise the text fallback.
+   */
+  private _renderConfigMenu(options: SessionConfigOption[]): { text: string; keyboard?: Keyboard } {
+    if (this._supportsButtons() && options.length <= 6) {
+      const keyboard: Keyboard = options.map((o) => [
+        {
+          text: `${optionIcon(o.id, (o as { category?: string }).category)} ${o.name} · ${this._configDisplayValue(o)}`,
+          callback_data: `ui:cm:${o.id}`,
+        },
+      ]);
+      return { text: '⚙️ Config · tap to edit', keyboard };
+    }
+    const lines = options.map((o) => {
+      const icon = optionIcon(o.id, (o as { category?: string }).category);
+      return `${icon} \`${o.id}\` · ${this._configDisplayValue(o)}`;
+    });
+    return {
+      text: [
+        '⚙️ Config',
+        '',
+        ...lines,
+        '',
+        footerLine('values', '/config model'),
+        footerLine('set', '/config model 2'),
+      ].join('\n'),
+    };
+  }
+
+  /**
+   * Send a config picker, interactive when the shown rows fit the ≤ 6
+   * rule (one button per row, ✓ trailing on the current value, ◀ Back
+   * to the menu). Anything larger renders the numbered text list.
+   */
+  private async _sendConfigPicker(
+    channelId: number | string,
+    option: SessionConfigOption,
+    icon: string,
+    rows?: PickerRow[],
+    filter?: string
+  ): Promise<void> {
+    const all = rows ?? this._configRows(option);
+    // Numbers always resolve against the exact rows shown — cache them
+    // whichever representation renders.
+    this._cacheConfigList(option.id, all);
+    if (this._supportsButtons() && option.type !== 'boolean' && all.length <= 6) {
+      await this._sendButtons(channelId, ...this._pickerButtonArgs(option, icon, all));
+      return;
+    }
+    const back: Keyboard = [[{ text: '◀ Back', callback_data: 'ui:cb' }]];
+    await this.sendMessage(channelId, this._renderConfigPicker(option, icon, rows, filter), back);
+  }
+
+  /** Interactive picker as a [text, keyboard] pair — shared by send and edit paths. */
+  private _pickerButtonArgs(
+    option: SessionConfigOption,
+    icon: string,
+    rows: PickerRow[]
+  ): [string, Keyboard] {
+    const keyboard: Keyboard = rows.map((r, i) => [
+      {
+        text: `${r.name}${r.value === String(option.currentValue ?? '') ? ' ✓' : ''}`,
+        callback_data: `ui:cs:${option.id}:${i + 1}`,
+      },
+    ]);
+    keyboard.push([{ text: '◀ Back', callback_data: 'ui:cb' }]);
+    return [`${icon} ${option.name} · tap to select`, keyboard];
+  }
+
+  // -------------------------------------------------------- ui callbacks
+
+  /**
+   * Interactive-layer callback router. `ui:` namespaced actions:
+   *   ui:cb           config back to menu
+   *   ui:cm:<id>      config drill into option
+   *   ui:cs:<id>:<n>  config set by index into the cached list
+   *   ui:jb           jobs back to list
+   *   ui:jo:<id>      job open detail
+   *   ui:jr:<id>      job run now
+   *   ui:jt:<id>      job toggle pause/resume
+   *   ui:jd:<id>      job delete (first tap — confirm)
+   *   ui:jc:<id>      job delete confirm
+   * Returns false for anything outside the namespace. Caller (platform
+   * bot) handles operator authorization before delegating.
+   */
+  protected async _handleUiCallback(cb: InboundCallback): Promise<boolean> {
+    const data = cb.data ?? '';
+    if (!data.startsWith('ui:')) return false;
+    const chatId = cb.chatId;
+    const messageId = cb.messageId;
+    if (chatId === undefined || messageId === undefined) return true;
+    const [, ns, a1, a2] = data.split(':');
+
+    if (ns === 'cb' || ns === 'cm' || ns === 'cs') {
+      await this._configUiCallback(ns, a1, a2, chatId, messageId, cb.id);
+      return true;
+    }
+    if (ns.startsWith('j')) {
+      await this._jobsUiCallback(ns, a1, chatId, messageId, cb.id);
+      return true;
+    }
+    return true;
+  }
+
+  private async _configUiCallback(
+    ns: string,
+    a1: string,
+    a2: string,
+    chatId: number | string,
+    messageId: number | string,
+    callbackId: string
+  ): Promise<void> {
+    const realOptions = this.acp.configOptions ?? [];
+    const syntheticMode = this._modeAsConfigOption();
+    const options = [...realOptions, ...(syntheticMode ? [syntheticMode] : [])];
+
+    if (ns === 'cb') {
+      const menu = this._renderConfigMenu(options);
+      await this._editButtons(chatId, messageId, menu.text, menu.keyboard);
+      return;
+    }
+
+    const option = options.find((o) => o.id === a1);
+    if (!option) {
+      await this._answerCallback(callbackId, '⌛ Stale menu · run /config again');
+      return;
+    }
+    const icon = optionIcon(option.id, (option as { category?: string }).category);
+
+    if (ns === 'cm') {
+      const rows = this._configRows(option);
+      if (this._supportsButtons() && option.type !== 'boolean' && rows.length <= 6) {
+        this._cacheConfigList(option.id, rows);
+        const [text, keyboard] = this._pickerButtonArgs(option, icon, rows);
+        await this._editButtons(chatId, messageId, text, keyboard);
+      } else {
+        // > 6 values: the picker is a numbered text list — send it as a
+        // new message so the compact menu stays put.
+        await this.sendMessage(chatId, this._renderConfigPicker(option, icon), [
+          [{ text: '◀ Back', callback_data: 'ui:cb' }],
+        ]);
+      }
+      return;
+    }
+
+    // ui:cs — set by index into the cached list for this option
+    const idx = Number.parseInt(a2, 10);
+    const cached = this.lastConfigList.get(option.id);
+    const fresh =
+      cached && Date.now() - cached.at < BaseBot.CONFIG_LIST_TTL_MS ? cached.rows : null;
+    const hit = fresh?.[idx - 1];
+    if (!hit) {
+      await this._answerCallback(
+        callbackId,
+        `⌛ List expired · run ${this._configCmd(option.id)} again`
+      );
+      return;
+    }
+    try {
+      if (option === syntheticMode) {
+        await this.acp.setSessionMode(hit.value);
+      } else {
+        await this.acp.setConfigOption(option.id, hit.value);
+      }
+      await this._editButtons(chatId, messageId, `${icon} ${option.id} → ${hit.name}`);
+      log.info(`⚙️ config ${option.id} set to: ${hit.value}`);
+    } catch (err) {
+      await this._editButtons(
+        chatId,
+        messageId,
+        errorLine(`Failed to set ${option.id}`, (err as Error).message.slice(0, 80))
+      );
+    }
+  }
+
+  private async _jobsUiCallback(
+    ns: string,
+    jobId: string,
+    chatId: number | string,
+    messageId: number | string,
+    callbackId: string
+  ): Promise<void> {
+    const jobs = this.jobs;
+    if (!jobs) {
+      await this._answerCallback(callbackId, 'Jobs unavailable');
+      return;
+    }
+    if (ns === 'jb') {
+      const r = jobs.renderList();
+      await this._editButtons(chatId, messageId, r.text, r.keyboard);
+      return;
+    }
+    const job = jobs.get(jobId);
+    if (!job) {
+      await this._answerCallback(callbackId, '⌛ Job no longer exists');
+      return;
+    }
+    if (ns === 'jo') {
+      const r = jobs.renderDetail(job);
+      await this._editButtons(chatId, messageId, r.text, r.keyboard);
+      return;
+    }
+    if (ns === 'jr') {
+      jobs.run(job.id);
+      await this._answerCallback(callbackId, `⚡ ${job.name ?? job.id} · running`);
+      const r = jobs.renderDetail(job);
+      await this._editButtons(chatId, messageId, r.text, r.keyboard);
+      return;
+    }
+    if (ns === 'jt') {
+      jobs.toggle(job.id);
+      const r = jobs.renderDetail(job);
+      await this._editButtons(chatId, messageId, r.text, r.keyboard);
+      return;
+    }
+    if (ns === 'jd') {
+      const r = jobs.renderDetail(job, true);
+      await this._editButtons(chatId, messageId, r.text, r.keyboard);
+      return;
+    }
+    if (ns === 'jc') {
+      const label = job.name ?? job.id;
+      jobs.remove(job.id);
+      await this._editButtons(chatId, messageId, `🗑 ${label} · deleted`);
+    }
+  }
+
+  private _renderConfigPicker(
+    option: SessionConfigOption,
+    icon: string,
+    rows?: PickerRow[],
+    filter?: string
+  ): string {
+    if (option.type === 'boolean') {
+      return [
+        `${icon} ${option.name} · \`${option.currentValue}\``,
+        '',
+        footerLine('set', `${this._configCmd(option.id)} true|false`),
+      ].join('\n');
+    }
+    const all = rows ?? this._configRows(option);
+    if (!rows) this._cacheConfigList(option.id, all);
+    const footer: string[] = [];
+    if (all.length > 6) footer.push(footerLine('filter', `${this._configCmd(option.id)} gpt`));
+    footer.push(footerLine('set', `${this._configCmd(option.id)} 2`));
+    return renderPickerList({
+      icon,
+      title: option.name,
+      filter,
+      rows: all,
+      currentValue: String(option.currentValue ?? ''),
+      footer,
+    });
+  }
+
+  private async _setConfigValue(
+    channelId: string | number,
+    option: SessionConfigOption,
+    value: string,
+    syntheticMode: SessionConfigOption | null,
+    icon: string,
+    display: string
+  ): Promise<void> {
     try {
       // Synthetic `mode` option routes to session/set_mode; real config
       // options go through session/set_config_option.
       if (option === syntheticMode) {
         await this.acp.setSessionMode(value);
       } else {
-        await this.acp.setConfigOption(configId, value);
+        await this.acp.setConfigOption(option.id, value);
       }
-      await this.sendMessage(channelId, `⚙️ \`${configId}\` set to: \`${value}\``);
-      log.info(`⚙️ config ${configId} set to: ${value}`);
+      await this.sendMessage(channelId, `${icon} ${option.id} → ${display}`);
+      log.info(`⚙️ config ${option.id} set to: ${value}`);
     } catch (err) {
-      await this.sendMessage(channelId, `Failed to set option: ${(err as Error).message}`);
+      await this.sendMessage(
+        channelId,
+        errorLine(`Failed to set ${option.id}`, (err as Error).message.slice(0, 80))
+      );
     }
-    return true;
   }
 
   private _configSelectOptions(option: SessionConfigOption): SessionConfigSelectOption[] {
@@ -960,23 +1392,15 @@ export abstract class BaseBot implements PlatformBot {
     return raw as SessionConfigSelectOption[];
   }
 
-  private _configCurrentValue(option: SessionConfigOption): string {
-    if (option.type === 'boolean') return String(option.currentValue);
-    const match = this._configSelectOptions(option).find((o) => o.value === option.currentValue);
-    return match ? `\`${match.value}\` (${match.name})` : `\`${option.currentValue}\``;
+  private _configRows(option: SessionConfigOption): PickerRow[] {
+    return this._configSelectOptions(option).map((o) => ({ value: o.value, name: o.name }));
   }
 
-  private _formatConfigOptionDetail(option: SessionConfigOption): string {
-    const header = `*\`${option.id}\`* (${option.name})${option.description ? ` — ${option.description}` : ''}`;
-    if (option.type === 'boolean') {
-      return `${header}\nCurrent: \`${option.currentValue}\`. Use: /config ${option.id} true|false`;
-    }
-    const lines = this._configSelectOptions(option).map((o, i) => {
-      const marker = o.value === option.currentValue ? '▶ ' : '  ';
-      const desc = o.description ? ` — ${o.description}` : '';
-      return `${marker}${i + 1}. ${o.name}${desc}`;
-    });
-    return `${header}\n${lines.join('\n')}\n\nSet with /config ${option.id} <n> or <value>.`;
+  /** Display name of the option's current value (`SWE-2.1`, not the raw id). */
+  private _configDisplayValue(option: SessionConfigOption): string {
+    if (option.type === 'boolean') return String(option.currentValue);
+    const match = this._configSelectOptions(option).find((o) => o.value === option.currentValue);
+    return match ? match.name : String(option.currentValue);
   }
 
   /**
@@ -985,18 +1409,14 @@ export abstract class BaseBot implements PlatformBot {
    */
   protected _bridgeCommandHelpLines(): string[] {
     return [
-      '  /stop — cancel the current task',
-      '  /sessions — list sessions (numbered)',
-      '  /sessions new — start a fresh session',
-      '  /sessions `<n|id>` — switch session · /sessions rm `<id>` — delete',
-      '  /config — list session options (model, mode, …)',
-      '  /config `<id> [n|value]` — show or set an option',
-      '  /queue — list pending prompts · /queue rm `<n>` · /queue clear',
-      '  /jobs — list scheduled/manual jobs',
-      '  /jobs add `[as <name>] <when> <prompt>` — `in 20m` · `every 1h` · date · cron · `manual`',
-      '  /jobs run|toggle|rm `<n|name>` — manage a job',
-      '  /time — host/config/UTC clocks',
-      '  /status — agent state, session, queue and uptime',
+      '⏹ /stop · cancel current task',
+      '💬 /sessions · list, new, switch, delete',
+      '⚙️ /config · model, mode, thinking',
+      '📥 /queue · pending prompts',
+      '⏰ /jobs · scheduled prompts',
+      '🕐 /time · clocks',
+      '📊 /status · agent state',
+      ...(this.networkSummary ? ['🌐 /a2a · peer network'] : []),
     ];
   }
 
@@ -1012,7 +1432,7 @@ export abstract class BaseBot implements PlatformBot {
    */
   protected async _handleStopCommand(channelId: string | number): Promise<boolean> {
     if (!this.busy) {
-      await this.sendMessage(channelId, 'Nothing to stop.');
+      await this.sendMessage(channelId, '⏹ Nothing to stop');
       return true;
     }
     if (this.cancelState) {
@@ -1031,7 +1451,18 @@ export abstract class BaseBot implements PlatformBot {
       requestedAt: Date.now(),
       timer: this._armCancelEscalation(channelId),
     };
-    await this.sendMessage(channelId, '⏳ Stop requested…');
+    // Transient states ride the native draft/thinking surface when the
+    // platform has one (operator decision) — the resolution (⏹ Stopped.)
+    // is always a real message. Platforms without drafts get the message.
+    if (this._supportsDrafts()) {
+      try {
+        await this._sendDraftToPlatform(this.draftSeq, '⏳ Stop requested…', { canStop: false });
+      } catch {
+        await this.sendMessage(channelId, '⏳ Stop requested…');
+      }
+    } else {
+      await this.sendMessage(channelId, '⏳ Stop requested…');
+    }
     this._emit('prompt.cancel_requested', {}, channelId);
     log
       .child({ platform: this.platformName, chat: this._maskId(channelId) })
@@ -1058,7 +1489,7 @@ export abstract class BaseBot implements PlatformBot {
   protected async _escalateCancel(channelId: string | number): Promise<void> {
     if (!this.cancelState || !this.busy) return;
     log.warn('⚠️ agent ignored cancellation — restarting the process');
-    await this.sendMessage(channelId, '⚠️ Agent is not stopping — restarting it…').catch(() => {});
+    await this.sendMessage(channelId, '⚠️ Agent not stopping · restarting…').catch(() => {});
     try {
       await this.acp.restart();
     } catch (err) {

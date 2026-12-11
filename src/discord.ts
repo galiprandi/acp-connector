@@ -34,6 +34,7 @@ interface DiscordBotOpts {
   onPrompt?: ((text: string, chatId: number | string) => void) | null;
   aliases?: AliasDirectory | null;
   timezone?: string;
+  jobs?: import('./jobs.js').JobManager;
   jobsSummary?: () => string | null;
   networkSummary?: () => string | null;
   transportsSummary?: () => string | null;
@@ -70,6 +71,7 @@ export class DiscordBot extends BaseBot {
     onPrompt = null,
     aliases = null,
     timezone,
+    jobs,
     jobsSummary,
     networkSummary,
     transportsSummary,
@@ -93,6 +95,7 @@ export class DiscordBot extends BaseBot {
       platformName: 'discord',
       aliases,
       timezone,
+      jobs,
       jobsSummary,
       networkSummary,
       transportsSummary,
@@ -398,19 +401,42 @@ export class DiscordBot extends BaseBot {
     await this.sendMessage(
       cid,
       [
-        '👋 **acp-connector**',
+        '👋 acp-connector',
+        'Send any message to your agent',
         '',
-        "Send any message and I'll forward it to your coding agent.",
-        '',
-        '**Commands:**',
         ...this._bridgeCommandHelpLines(),
-        '',
-        'Any other text is sent to the agent.',
-        '',
-        '📖 Docs: https://github.com/galiprandi/acp-connector#readme',
       ].join('\n')
     );
     return true;
+  }
+
+  protected _supportsButtons(): boolean {
+    return this.transport.capabilities?.buttons === true;
+  }
+
+  protected async _sendButtons(
+    channelId: number | string,
+    text: string,
+    keyboard?: import('./transport/types.js').Keyboard
+  ): Promise<{ messageId?: number | string } | undefined> {
+    const [e, r] = await this.transport.send(channelId, text, keyboard ? { keyboard } : undefined);
+    if (e) throw new Error(`${e.kind}: ${e.message}`);
+    return { messageId: r.messageId };
+  }
+
+  protected async _editButtons(
+    channelId: number | string,
+    messageId: number | string,
+    text: string,
+    keyboard?: import('./transport/types.js').Keyboard
+  ): Promise<void> {
+    const [e] = await this.transport.edit(
+      channelId,
+      messageId,
+      text,
+      keyboard ? { keyboard } : undefined
+    );
+    if (e) log.warn(`editButtons failed: ${e.message}`);
   }
 
   // biome-ignore lint/suspicious/noExplicitAny: SDK permission types are complex
@@ -489,12 +515,18 @@ export class DiscordBot extends BaseBot {
     if (!channelId || !this._isAllowed(channelId)) return;
 
     const data = cb.data || '';
-    const sensitive = data === 'reconnect' || data.startsWith('perm_');
+    const sensitive = data === 'reconnect' || data.startsWith('perm_') || data.startsWith('ui:');
     if (sensitive && !this._isOperatorInteraction(cb)) {
       await interaction.reply({ content: '⛔ Not authorized', ephemeral: true }).catch(() => {});
       log.warn(
         `Rejected ${data.split('_')[0]} interaction from user ${cb.fromId} in channel ${channelId}`
       );
+      return;
+    }
+    if (data.startsWith('ui:')) {
+      // Ack the interaction up front — edits land via the transport.
+      await interaction.deferUpdate().catch(() => {});
+      await this._handleUiCallback(cb);
       return;
     }
     if (data === 'reconnect') {

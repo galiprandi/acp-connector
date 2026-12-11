@@ -285,16 +285,22 @@ export class A2aManager {
   }
 
   private async _status(chatId: number | string): Promise<boolean> {
-    const lines = [`🌐 A2A network — ${this.selfId}`];
+    const lines = [`🌐 A2A · ${this.selfId}`, ''];
+    let n = 0;
+    let firstPending: string | undefined;
     for (const status of ['approved', 'pending', 'ignored', 'revoked'] as const) {
       const peers = this.network.listPeers(status);
       if (peers.length === 0) continue;
-      lines.push(`\n${STATUS_ICON[status]} ${status} (${peers.length}):`);
+      lines.push(`${status} (${peers.length})`);
       for (const p of peers) {
-        lines.push(`  • ${p.id}${p.lastSeen ? ` — seen ${p.lastSeen}` : ''}`);
+        n += 1;
+        if (status === 'pending' && !firstPending) firstPending = p.id;
+        const age = p.lastSeen ? ` · seen ${_peerAge(p.lastSeen)}` : '';
+        lines.push(`${n}. ${p.id}${age}`);
       }
     }
-    if (this.network.listPeers().length === 0) lines.push('No peers yet.');
+    if (this.network.listPeers().length === 0) lines.push('No peers yet');
+    if (firstPending) lines.push('', `_approve:_ /a2a approve ${firstPending}`);
     await this.reply(chatId, lines.join('\n'));
     return true;
   }
@@ -304,7 +310,7 @@ export class A2aManager {
     const text =
       peers.length === 0
         ? `No ${status} peers.`
-        : peers.map((p) => `${STATUS_ICON[status]} ${p.id} — ${p.cardUrl}`).join('\n');
+        : peers.map((p, i) => `${i + 1}. ${p.id} · ${p.cardUrl}`).join('\n');
     await this.reply(chatId, text);
     return true;
   }
@@ -377,4 +383,18 @@ export class A2aManager {
     await this.reply(_chatId, `Card endpoint: /.well-known/agent-card.json (id: ${this.selfId})`);
     return true;
   }
+}
+
+/** Compact age label for a peer's lastSeen ISO timestamp. */
+function _peerAge(iso: string): string {
+  const then = Date.parse(iso);
+  if (Number.isNaN(then)) return iso;
+  const mins = Math.floor((Date.now() - then) / 60000);
+  if (mins < 1) return 'now';
+  if (mins < 60) return `${mins}m ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.floor(hours / 24);
+  if (days < 7) return `${days}d ago`;
+  return iso.slice(0, 10);
 }
