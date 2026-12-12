@@ -63,6 +63,18 @@ Mandatory flows for any session-related change: `session/new` (fresh),
 `session/load`/`session/resume` (existing id), `session/prompt`, plus the
 touched feature.
 
+## Environment sensitivity (learned v0.31.1)
+
+The matrix exercises whatever environment your shell exports — and agent
+CLIs react to it. `AI_AGENT` (set inside Devin shells) changes how
+agent CLIs behave: stripping it from the agent subprocess regressed
+cancellation and session resume for opencode/dsh (matrix failures in
+`/stop` recovery and resume tests), while inheriting it keeps the
+matrix green. When a matrix failure appears after an env-affecting
+change, bisect against the previous release commit in a worktree before
+blaming flakiness — `git worktree add /tmp/acp-baseline <tag>` +
+`pnpm install` + `ACP_MATRIX=1 pnpm test:matrix`.
+
 ## Release order
 
 1. `pnpm test && pnpm lint && pnpm typecheck` — green
