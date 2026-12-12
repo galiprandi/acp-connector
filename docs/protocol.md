@@ -51,7 +51,7 @@ Verified end-to-end with A2A delegation: `devin acp` orchestrating `opencode acp
 | `session/request_permission` | ✅ | Routed to Telegram buttons / Discord / auto-approved headless |
 | `session/set_mode`, `set_config_option` | ✅ | Per-agent capability detection |
 | `mcpServers` in `session/new` | ✅ | Used to inject the `a2a-network` MCP tools |
-| `available_commands` | ✅ | Tracked in client state (not shown in `/help`) |
+| `available_commands` | ✅ | Advertised commands are forwarded verbatim; `/help` lists only bridge commands |
 | `fs/*`, `terminal/*` client capabilities | ❌ | Not implemented — agents get no fs/terminal via the bridge |
 | `authenticate` | ❌ | Agents are expected pre-authenticated |
 | Image / embedded context | ✅ | `image` + `ResourceLink` media support |

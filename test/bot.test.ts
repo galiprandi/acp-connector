@@ -229,6 +229,175 @@ describe('BridgeBot', () => {
     expect(acp.prompt).toHaveBeenCalledWith('[Telegram/Familia] Santi: pasame el resumen');
   });
 
+  it('forwards an advertised agent command verbatim, without the identity prefix', async () => {
+    const { bot, acp } = createBot();
+    await bot.start();
+    const handler = onMessage;
+    await handler({
+      chat: { id: 123, type: 'private' },
+      from: { id: 42, first_name: 'Germán' },
+      text: '/compact',
+    });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(acp.prompt).toHaveBeenCalledWith('/compact');
+  });
+
+  it('keeps command arguments when forwarding an agent command', async () => {
+    const { bot, acp } = createBot();
+    await bot.start();
+    const handler = onMessage;
+    await handler({
+      chat: { id: 123, type: 'private' },
+      from: { id: 42, first_name: 'Germán' },
+      text: '/rename Sprint 42',
+    });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(acp.prompt).toHaveBeenCalledWith('/rename Sprint 42');
+  });
+
+  it('keeps the identity prefix for commands the agent does not advertise', async () => {
+    const { bot, acp } = createBot();
+    await bot.start();
+    const handler = onMessage;
+    await handler({
+      chat: { id: 123, type: 'private' },
+      from: { id: 42, first_name: 'Germán' },
+      text: '/deploy now',
+    });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(acp.prompt).toHaveBeenCalledWith('[Telegram] Germán: /deploy now');
+  });
+
+  it('keeps the identity prefix when the agent advertises no commands', async () => {
+    const { bot, acp } = createBot();
+    acp.availableCommands = null;
+    await bot.start();
+    const handler = onMessage;
+    await handler({
+      chat: { id: 123, type: 'private' },
+      from: { id: 42, first_name: 'Germán' },
+      text: '/compact',
+    });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(acp.prompt).toHaveBeenCalledWith('[Telegram] Germán: /compact');
+  });
+
+  it('does not treat a multi-line message as an agent command', async () => {
+    const { bot, acp } = createBot();
+    await bot.start();
+    const handler = onMessage;
+    await handler({
+      chat: { id: 123, type: 'private' },
+      from: { id: 42, first_name: 'Germán' },
+      text: '/compact\nand then explain',
+    });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(acp.prompt).toHaveBeenCalledWith('[Telegram] Germán: /compact\nand then explain');
+  });
+
+  it('rewrites the namespaced command to what the agent expects', async () => {
+    const { bot, acp } = createBot();
+    await bot.start();
+    const handler = onMessage;
+    await handler({
+      chat: { id: 123, type: 'private' },
+      from: { id: 42, first_name: 'Germán' },
+      text: '/acp_rename Sprint 42',
+    });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(acp.prompt).toHaveBeenCalledWith('/rename Sprint 42');
+  });
+
+  it('ignores a namespaced command the agent does not advertise', async () => {
+    const { bot, acp } = createBot();
+    await bot.start();
+    const handler = onMessage;
+    await handler({
+      chat: { id: 123, type: 'private' },
+      from: { id: 42, first_name: 'Germán' },
+      text: '/acp_deploy now',
+    });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(acp.prompt).toHaveBeenCalledWith('[Telegram] Germán: /acp_deploy now');
+  });
+
+  it('registers the agent commands in the Telegram menu', async () => {
+    const { bot } = createBot();
+    await bot.start();
+    const menu = mockT.registerCommands.mock.lastCall?.[0] as Array<{
+      command: string;
+      description: string;
+    }>;
+    expect(menu).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ command: 'stop' }),
+        expect.objectContaining({ command: 'acp_compact' }),
+        expect.objectContaining({ command: 'acp_rename' }),
+      ])
+    );
+  });
+
+  it('refreshes the menu when the agent advertises commands', async () => {
+    const { bot, acp } = createBot();
+    acp.availableCommands = null;
+    await bot.start();
+    expect(mockT.registerCommands).toHaveBeenCalledTimes(1);
+    acp._pushUpdate({
+      kind: 'update',
+      update: {
+        sessionUpdate: 'available_commands_update',
+        availableCommands: [{ name: 'compact', description: 'Summarize the conversation so far' }],
+      },
+    });
+    const handler = onMessage;
+    await handler({ chat: { id: 123 }, text: 'hi' });
+    await vi.advanceTimersByTimeAsync(1000);
+    await vi.waitFor(() => expect(mockT.registerCommands).toHaveBeenCalledTimes(2));
+    const menu = mockT.registerCommands.mock.lastCall?.[0] as Array<{
+      command: string;
+      description: string;
+    }>;
+    expect(menu).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ command: 'stop' }),
+        expect.objectContaining({ command: 'acp_compact' }),
+      ])
+    );
+  });
+
+  it('does not re-register the menu when the command set is unchanged', async () => {
+    const { bot, acp } = createBot();
+    await bot.start();
+    acp._pushUpdate({
+      kind: 'update',
+      update: {
+        sessionUpdate: 'available_commands_update',
+        availableCommands: acp.availableCommands,
+      },
+    });
+    const handler = onMessage;
+    await handler({ chat: { id: 123 }, text: 'hi' });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(mockT.registerCommands).toHaveBeenCalledTimes(1);
+  });
+
+  it('namespaces agent commands and drops names Telegram cannot express', async () => {
+    const { buildCommandMenu } = await import('../src/bot.js');
+    const menu = buildCommandMenu([
+      { name: 'reload-config', description: 'Reload config' },
+      { name: 'help', description: 'Agent help' },
+      { name: 'compact', description: 'x' },
+    ]);
+    const names = menu.map((entry) => entry.command);
+    expect(names).not.toContain('acp_reload-config');
+    expect(menu.filter((entry) => entry.command === 'help')).toHaveLength(1);
+    expect(menu.find((entry) => entry.command === 'help')?.description).toBe('List all commands');
+    expect(menu.find((entry) => entry.command === 'acp_help')?.description).toBe('Agent help');
+    expect(menu.find((entry) => entry.command === 'acp_compact')?.description).toBe(
+      'Run acp_compact in the agent'
+    );
+  });
+
   it('registers chat aliases from inbound messages', async () => {
     const { AliasDirectory } = await import('../src/aliases.js');
     const aliases = new AliasDirectory();

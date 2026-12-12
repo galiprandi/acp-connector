@@ -1,8 +1,8 @@
-import type { ContentBlock } from '@agentclientprotocol/sdk';
+import type { AvailableCommand, ContentBlock } from '@agentclientprotocol/sdk';
 import type { AcpClient } from './acp-client.js';
 import type { AliasDirectory } from './aliases.js';
 import type { PermissionResponse } from './base-bot.js';
-import { BaseBot } from './base-bot.js';
+import { AGENT_COMMAND_PREFIX, BaseBot } from './base-bot.js';
 import type { SenderInfo } from './identity.js';
 import { errorMessage, log } from './logger.js';
 import { fetchBuffer, type MediaHandler } from './media.js';
@@ -18,6 +18,50 @@ import type { WebhookEmitter } from './webhooks.js';
 const TG_MAX_LEN = 4096;
 const TG_CAPTION_MAX = 1024;
 const TG_IMAGE_EXTS = new Set(['jpg', 'jpeg', 'png', 'gif', 'webp']);
+
+/** Bridge commands mirrored in Telegram's "/" menu. */
+const BRIDGE_COMMANDS = [
+  { command: 'stop', description: 'Cancel the current task' },
+  { command: 'sessions', description: 'List, create and switch sessions' },
+  { command: 'config', description: 'View and change session settings' },
+  { command: 'queue', description: 'View and clear pending prompts' },
+  { command: 'jobs', description: 'Manage scheduled jobs' },
+  { command: 'time', description: 'Show clocks in every timezone' },
+  { command: 'status', description: 'Agent state and uptime' },
+  { command: 'help', description: 'List all commands' },
+];
+
+/** setMyCommands rules: 1-32 chars, lowercase letters, digits, underscore. */
+const TG_COMMAND_NAME = /^[a-z0-9_]{1,32}$/;
+const TG_MAX_COMMANDS = 100;
+const TG_MAX_DESCRIPTION = 256;
+
+/**
+ * Merge the bridge commands with the commands the agent advertises. Agent
+ * commands are namespaced (`acp_compact`) so they can never shadow a bridge
+ * command, and names Telegram cannot express (hyphens, other punctuation)
+ * are dropped — typing them still works, they just cannot appear in the menu.
+ */
+export function buildCommandMenu(
+  agentCommands: AvailableCommand[] | null
+): Array<{ command: string; description: string }> {
+  const menu = BRIDGE_COMMANDS.map((command) => ({ ...command }));
+  const seen = new Set(menu.map((entry) => entry.command));
+  for (const command of agentCommands ?? []) {
+    const name = `${AGENT_COMMAND_PREFIX}${command.name.replace(/^\//, '').toLowerCase()}`;
+    if (seen.has(name) || !TG_COMMAND_NAME.test(name)) continue;
+    const description = command.description?.trim() ?? '';
+    menu.push({
+      command: name,
+      description:
+        description.length >= 3
+          ? description.slice(0, TG_MAX_DESCRIPTION)
+          : `Run ${name} in the agent`,
+    });
+    seen.add(name);
+  }
+  return menu.slice(0, TG_MAX_COMMANDS);
+}
 
 /**
  * Prompt provenance. 'job'/'agent-job' come from the unified job
@@ -226,17 +270,7 @@ export class BridgeBot extends BaseBot {
     });
     // Register the command menu — typing "/" in Telegram shows these
     // with descriptions instead of making users memorize the grammar.
-    const [e] = (await this.transport.registerCommands?.([
-      { command: 'stop', description: 'Cancel the current task' },
-      { command: 'sessions', description: 'List, create and switch sessions' },
-      { command: 'config', description: 'View and change session settings' },
-      { command: 'queue', description: 'View and clear pending prompts' },
-      { command: 'jobs', description: 'Manage scheduled jobs' },
-      { command: 'time', description: 'Show clocks in every timezone' },
-      { command: 'status', description: 'Agent state and uptime' },
-      { command: 'help', description: 'List all commands' },
-    ])) ?? [null, undefined];
-    if (e) log.warn(`setMyCommands failed: ${e.message}`);
+    await this._registerCommandMenu();
     if (this.privateTopics && this.transport.updateSettings) {
       const [se] = await this.transport.updateSettings({ hasTopicSidebar: true });
       if (se) log.warn(`setMySettings failed: ${se.message}`);
@@ -246,6 +280,25 @@ export class BridgeBot extends BaseBot {
   stop(): void {
     this._stopTypingLoop();
     this.transport.stop();
+  }
+
+  /** Last menu pushed to Telegram — no-op re-registrations are skipped. */
+  private _commandMenuKey = '';
+
+  /** Agent advertised or changed its commands: refresh the "/" menu. */
+  protected _onAgentCommands(commands: AvailableCommand[]): void {
+    void this._registerCommandMenu(commands);
+  }
+
+  private async _registerCommandMenu(
+    agentCommands: AvailableCommand[] | null = this.acp.availableCommands
+  ): Promise<void> {
+    const commands = buildCommandMenu(agentCommands);
+    const key = JSON.stringify(commands);
+    if (key === this._commandMenuKey) return;
+    this._commandMenuKey = key;
+    const [e] = (await this.transport.registerCommands?.(commands)) ?? [null, undefined];
+    if (e) log.warn(`setMyCommands failed: ${e.message}`);
   }
 
   private _isAllowed(chatId: ChatId): boolean {
