@@ -3,7 +3,7 @@ import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { spawnAgent, terminateProc } from '../src/proc.js';
+import { agentEnv, EDITOR_HOST_VARS, spawnAgent, terminateProc } from '../src/proc.js';
 
 const FIXTURE = join(__dirname, 'helpers', 'proc-fixture.mjs');
 
@@ -90,5 +90,44 @@ describe('proc process-group management', () => {
     await waitReady(proc);
     await expect(terminateProc(proc)).resolves.toBeUndefined();
     expect(alive(pidOf(proc))).toBe(false);
+  });
+});
+
+describe('agentEnv editor-host scrub', () => {
+  it('removes every editor-host marker and keeps the rest', () => {
+    const base: NodeJS.ProcessEnv = { PATH: '/usr/bin', ACP_KEEP_ME: 'yes' };
+    for (const key of EDITOR_HOST_VARS) base[key] = 'contaminated';
+
+    const env = agentEnv(base);
+
+    for (const key of EDITOR_HOST_VARS) expect(env[key]).toBeUndefined();
+    expect(env.PATH).toBe('/usr/bin');
+    expect(env.ACP_KEEP_ME).toBe('yes');
+    // The caller's object is never mutated.
+    expect(base.WINDSURF_EXT_HOST_PID).toBe('contaminated');
+  });
+
+  it('spawned agents never inherit editor-host markers from the bridge env', async () => {
+    const probe = `${process.execPath} -p "JSON.stringify([process.env.WINDSURF_EXT_HOST_PID ?? null, process.env.VSCODE_PID ?? null, process.env.ELECTRON_RUN_AS_NODE ?? null, process.env.AI_AGENT ?? null, process.env.ACP_KEEP_ME ?? null])"`;
+    process.env.WINDSURF_EXT_HOST_PID = '999999';
+    process.env.VSCODE_PID = '999999';
+    process.env.ELECTRON_RUN_AS_NODE = '1';
+    process.env.AI_AGENT = 'test';
+    process.env.ACP_KEEP_ME = 'yes';
+    try {
+      const proc = spawnAgent(probe, process.cwd());
+      let out = '';
+      proc.stdout?.on('data', (d: Buffer) => {
+        out += d.toString();
+      });
+      await new Promise((r) => proc.once('exit', r));
+      expect(JSON.parse(out.trim())).toEqual([null, null, null, null, 'yes']);
+    } finally {
+      delete process.env.WINDSURF_EXT_HOST_PID;
+      delete process.env.VSCODE_PID;
+      delete process.env.ELECTRON_RUN_AS_NODE;
+      delete process.env.AI_AGENT;
+      delete process.env.ACP_KEEP_ME;
+    }
   });
 });

@@ -849,6 +849,10 @@
 - returns promptly for an already-dead process group
 - terminateProc resolves once the group is empty
 
+## Module: agentEnv editor-host scrub
+- removes every editor-host marker and keeps the rest
+- spawned agents never inherit editor-host markers from the bridge env
+
 ## Module: routeTargets
 - falls back to the first target when nothing matches
 - ignores unknown explicit platforms (falls back to inference)

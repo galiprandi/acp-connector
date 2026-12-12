@@ -14,6 +14,31 @@ import { type ChildProcess, spawn } from 'node:child_process';
 export const TERMINATE_GRACE_MS = 5000;
 
 /**
+ * Editor-host marker variables stripped from the agent environment.
+ * They only exist when a parent shell was launched from an editor
+ * (Windsurf/VSCode/Devin Desktop) and are always a lie for the agent:
+ * the bridge spawned it, no editor did. Leaking them is actively
+ * harmful — process supervisors (pm2) freeze the whole environment
+ * into their dump file, so a stale `WINDSURF_EXT_HOST_PID` makes
+ * editor-aware CLIs watchdog a long-dead PID and exit on startup.
+ * `ELECTRON_RUN_AS_NODE` is equally poisonous: it makes any Electron
+ * binary behave as plain Node.
+ */
+export const EDITOR_HOST_VARS = [
+  'WINDSURF_EXT_HOST_PID',
+  'VSCODE_PID',
+  'ELECTRON_RUN_AS_NODE',
+  'AI_AGENT',
+] as const;
+
+/** Copy of `base` with editor-host markers removed. */
+export function agentEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const env = { ...base };
+  for (const key of EDITOR_HOST_VARS) delete env[key];
+  return env;
+}
+
+/**
  * Spawn the agent command in its own process group.
  * `detached: true` makes the child a group leader on posix; group
  * signalling then reaches the shell, the agent and its children.
@@ -24,6 +49,7 @@ export function spawnAgent(agentCmd: string, cwd: string): ChildProcess {
     shell: true,
     cwd,
     detached: true,
+    env: agentEnv(),
   });
 }
 
