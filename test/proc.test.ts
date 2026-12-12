@@ -108,11 +108,10 @@ describe('agentEnv editor-host scrub', () => {
   });
 
   it('spawned agents never inherit editor-host markers from the bridge env', async () => {
-    const probe = `${process.execPath} -p "JSON.stringify([process.env.WINDSURF_EXT_HOST_PID ?? null, process.env.VSCODE_PID ?? null, process.env.ELECTRON_RUN_AS_NODE ?? null, process.env.AI_AGENT ?? null, process.env.ACP_KEEP_ME ?? null])"`;
+    const probe = `${process.execPath} -p "JSON.stringify([process.env.WINDSURF_EXT_HOST_PID ?? null, process.env.VSCODE_PID ?? null, process.env.ELECTRON_RUN_AS_NODE ?? null, process.env.ACP_KEEP_ME ?? null])"`;
     process.env.WINDSURF_EXT_HOST_PID = '999999';
     process.env.VSCODE_PID = '999999';
     process.env.ELECTRON_RUN_AS_NODE = '1';
-    process.env.AI_AGENT = 'test';
     process.env.ACP_KEEP_ME = 'yes';
     try {
       const proc = spawnAgent(probe, process.cwd());
@@ -121,12 +120,11 @@ describe('agentEnv editor-host scrub', () => {
         out += d.toString();
       });
       await new Promise((r) => proc.once('exit', r));
-      expect(JSON.parse(out.trim())).toEqual([null, null, null, null, 'yes']);
+      expect(JSON.parse(out.trim())).toEqual([null, null, null, 'yes']);
     } finally {
       delete process.env.WINDSURF_EXT_HOST_PID;
       delete process.env.VSCODE_PID;
       delete process.env.ELECTRON_RUN_AS_NODE;
-      delete process.env.AI_AGENT;
       delete process.env.ACP_KEEP_ME;
     }
   });

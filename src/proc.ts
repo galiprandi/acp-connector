@@ -23,12 +23,16 @@ export const TERMINATE_GRACE_MS = 5000;
  * editor-aware CLIs watchdog a long-dead PID and exit on startup.
  * `ELECTRON_RUN_AS_NODE` is equally poisonous: it makes any Electron
  * binary behave as plain Node.
+ *
+ * `AI_AGENT` is deliberately NOT scrubbed: it carries no watchdog PID
+ * and agent CLIs legitimately use it to detect they are being driven
+ * programmatically — stripping it regressed cancellation and session
+ * resume in the real-agent matrix (opencode/dsh).
  */
 export const EDITOR_HOST_VARS = [
   'WINDSURF_EXT_HOST_PID',
   'VSCODE_PID',
   'ELECTRON_RUN_AS_NODE',
-  'AI_AGENT',
 ] as const;
 
 /** Copy of `base` with editor-host markers removed. */
