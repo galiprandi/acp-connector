@@ -1,10 +1,20 @@
 import { chmodSync, mkdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ContentBlock } from '@agentclientprotocol/sdk';
 import { log } from './logger.js';
 import type { Transcriber } from './transcriber.js';
 
-const DEFAULT_UPLOADS_DIR = '/tmp/acp-connector-uploads';
+const POSIX_UPLOADS_DIR = '/tmp/acp-connector-uploads';
+
+/**
+ * Default scratch dir for downloaded media. `/tmp` is the posix default;
+ * on Windows it would resolve to a stray `\tmp` on the current drive
+ * root, so the OS temp dir is used instead. Posix behavior is unchanged.
+ */
+export function defaultUploadsDir(): string {
+  return process.platform === 'win32' ? join(tmpdir(), 'acp-connector-uploads') : POSIX_UPLOADS_DIR;
+}
 
 export interface FetchBufferOpts {
   retries?: number;
@@ -74,7 +84,7 @@ export class MediaHandler {
     transcriber = null,
     deleteAfterTranscribe = true,
   }: MediaHandlerOpts) {
-    this.uploadsDir = uploadsDir || DEFAULT_UPLOADS_DIR;
+    this.uploadsDir = uploadsDir || defaultUploadsDir();
     this.supportsImage = supportsImage;
     this.transcriber = transcriber;
     this.deleteAfterTranscribe = deleteAfterTranscribe;

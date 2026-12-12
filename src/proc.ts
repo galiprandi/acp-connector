@@ -1,4 +1,4 @@
-import { type ChildProcess, spawn } from 'node:child_process';
+import { type ChildProcess, execFile, spawn } from 'node:child_process';
 
 /**
  * Process management for the agent subprocess.
@@ -40,15 +40,18 @@ export function agentEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessE
 
 /**
  * Spawn the agent command in its own process group.
- * `detached: true` makes the child a group leader on posix; group
+ * On posix, `detached: true` makes the child a group leader; group
  * signalling then reaches the shell, the agent and its children.
+ * On Windows there are no process groups — `detached` only detaches
+ * the console and is known to break piped stdio with `shell: true`,
+ * so it is disabled and tree termination uses `taskkill /T` instead.
  */
 export function spawnAgent(agentCmd: string, cwd: string): ChildProcess {
   return spawn(agentCmd, {
     stdio: ['pipe', 'pipe', 'pipe'],
     shell: true,
     cwd,
-    detached: true,
+    detached: process.platform !== 'win32',
     env: agentEnv(),
   });
 }
@@ -105,6 +108,43 @@ function groupGone(proc: ChildProcess): boolean {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
+ * Windows tree termination via taskkill. There are no posix signals or
+ * process groups on win32: `taskkill /T` walks the child tree in one
+ * shot. The first attempt has no `/F` (graceful for GUI processes),
+ * the escalation adds `/F`. Never throws — a missing or already-dead
+ * process is success.
+ */
+async function terminateTreeWindows(pid: number, graceMs: number): Promise<void> {
+  const taskkill = (args: string[]) =>
+    new Promise<void>((resolve) => {
+      execFile('taskkill', args, () => resolve()); // exit code irrelevant — dead is dead
+    });
+
+  const alive = (): boolean => {
+    try {
+      process.kill(pid, 0); // signal 0 liveness probe works on win32
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  if (!alive()) return;
+  await taskkill(['/pid', String(pid), '/T']);
+  const graceEnd = Date.now() + graceMs;
+  while (Date.now() < graceEnd) {
+    if (!alive()) return;
+    await sleep(25);
+  }
+  await taskkill(['/pid', String(pid), '/T', '/F']);
+  const killEnd = Date.now() + 2000;
+  while (Date.now() < killEnd) {
+    if (!alive()) return;
+    await sleep(25);
+  }
+}
+
+/**
  * Terminate the agent process tree: SIGTERM the process group, wait up
  * to `graceMs` for the group to empty, then SIGKILL the group. Never
  * throws — a missing or already-dead process is success. Resolves once
@@ -114,6 +154,13 @@ export async function terminateProc(
   proc: ChildProcess,
   graceMs: number = TERMINATE_GRACE_MS
 ): Promise<void> {
+  // Windows has no process groups — taskkill owns tree termination.
+  if (process.platform === 'win32') {
+    if (typeof proc.pid !== 'number') return;
+    await terminateTreeWindows(proc.pid, graceMs);
+    return;
+  }
+
   if (isDead(proc) && groupGone(proc)) return;
 
   // No pid — the process can't be group-tracked (spawn failure or a

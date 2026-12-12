@@ -18,7 +18,7 @@ import { HttpServer, isLoopbackHost } from './http.js';
 import { JobManager } from './jobs.js';
 import { log, setLogLevel } from './logger.js';
 import { LoopbackBot } from './loopback.js';
-import { MediaHandler } from './media.js';
+import { defaultUploadsDir, MediaHandler } from './media.js';
 import { AuditLog, NetworkStore } from './network.js';
 import { routeTargets } from './routing.js';
 import { migrateLegacyState, StateStore } from './state.js';
@@ -142,7 +142,7 @@ export async function run(): Promise<void> {
   // Loopback API backing the acp-tools MCP server (ephemeral port —
   // the agent learns it via BRIDGE_API_URL in the mcpServers entry).
   // `bots` is populated below; resolve/send run lazily at request time.
-  const uploadsDir = config.media?.uploadsDir || '/tmp/acp-connector-uploads';
+  const uploadsDir = config.media?.uploadsDir || defaultUploadsDir();
   const allowedFilePaths = [
     ...new Set(
       [
@@ -609,7 +609,7 @@ export async function run(): Promise<void> {
   // Create media handler now that we know agent capabilities
   const supportsImage = acp.promptCapabilities?.image === true;
   const mediaHandler = new MediaHandler({
-    uploadsDir: config.media?.uploadsDir || '/tmp/acp-connector-uploads',
+    uploadsDir: config.media?.uploadsDir || defaultUploadsDir(),
     supportsImage,
     transcriber: createTranscriber(config.transcription),
     deleteAfterTranscribe: deleteAfterTranscribe(config.transcription),

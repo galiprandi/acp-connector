@@ -131,3 +131,16 @@ describe('agentEnv editor-host scrub', () => {
     }
   });
 });
+
+describe('spawnAgent platform behavior', () => {
+  it('spawns detached on posix (process group leader)', async () => {
+    if (process.platform === 'win32') return;
+    const proc = spawnAgent(`${process.execPath} -e "setInterval(()=>{},1000)"`, process.cwd());
+    try {
+      // A posix group leader has pgid === pid: kill(-pid, 0) must succeed.
+      expect(() => process.kill(-pidOf(proc), 0)).not.toThrow();
+    } finally {
+      await terminateProc(proc);
+    }
+  });
+});

@@ -356,3 +356,11 @@ describe('BridgeBot media handling', () => {
     expect(promptArg[0].type).toBe('image'); // webp is image
   });
 });
+
+describe('defaultUploadsDir', () => {
+  it('is the posix /tmp path on linux and macOS', async () => {
+    if (process.platform === 'win32') return;
+    const { defaultUploadsDir } = await import('../src/media.js');
+    expect(defaultUploadsDir()).toBe('/tmp/acp-connector-uploads');
+  });
+});

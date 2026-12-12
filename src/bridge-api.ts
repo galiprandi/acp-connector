@@ -147,7 +147,16 @@ export function createBridgeApiHandler({
         error: `file too large (${Math.ceil(size / 1024 / 1024)}MB > ${Math.floor(maxFileSizeBytes / 1024 / 1024)}MB limit)`,
       };
     }
-    const inside = allowedRoots.some((root) => real === root || real.startsWith(`${root}${sep}`));
+    // Windows filesystems are case-insensitive: compare in lowercase so
+    // a legit file isn't rejected over drive-letter or segment casing.
+    // Posix keeps exact byte comparison. This only ever widens acceptance
+    // on a filesystem where both spellings are literally the same file.
+    const norm = (p: string): string => (process.platform === 'win32' ? p.toLowerCase() : p);
+    const realNorm = norm(real);
+    const inside = allowedRoots.some((root) => {
+      const r = norm(root);
+      return realNorm === r || realNorm.startsWith(`${r}${sep}`);
+    });
     if (!inside) {
       return { error: `path is outside allowed directories: ${requested}` };
     }

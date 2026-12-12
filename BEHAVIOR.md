@@ -783,6 +783,9 @@
 - rejects media when no mediaHandler configured
 - sends error message on download failure
 
+## Module: defaultUploadsDir
+- is the posix /tmp path on linux and macOS
+
 ## Module: NetworkStore persistence
 - creates an empty state when the file does not exist
 - persists peers inside state.json
@@ -852,6 +855,9 @@
 ## Module: agentEnv editor-host scrub
 - removes every editor-host marker and keeps the rest
 - spawned agents never inherit editor-host markers from the bridge env
+
+## Module: spawnAgent platform behavior
+- spawns detached on posix (process group leader)
 
 ## Module: routeTargets
 - falls back to the first target when nothing matches
