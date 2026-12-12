@@ -5,6 +5,14 @@ All notable changes to acp-connector will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.31.1] - 2026-12-12
+
+### Fixed
+- **Editor-host env markers no longer leak into the agent subprocess** — process supervisors like pm2 freeze the whole launching shell environment into their dump file; when that shell lives inside an editor terminal (Windsurf/VSCode/Devin Desktop), a stale `WINDSURF_EXT_HOST_PID` is resurrected on every boot and editor-aware agent CLIs watchdog a long-dead PID, exiting seconds after start. The agent is always spawned by the bridge, never by an editor, so `WINDSURF_EXT_HOST_PID`, `VSCODE_PID` and `ELECTRON_RUN_AS_NODE` are now stripped from its environment (`AI_AGENT` is deliberately preserved — agent CLIs legitimately use it to detect they are driven programmatically). No-op where they are absent — posix behavior unchanged
+- **Windows: agent spawns and restarts actually work** — `detached` process groups are posix-only semantics: on win32 the combination with `shell: true` and piped stdio could mute the agent's stdio entirely, and the negative-pid group signalling in `terminateProc` does not exist, so every restart killed only the cmd wrapper and orphaned the real agent. Spawning now drops `detached` on win32 and tree termination uses `taskkill /T` with a `/F` escalation. Posix spawn/kill paths are byte-identical to before
+- **Windows: media uploads default to the real temp dir** — `/tmp/acp-connector-uploads` resolved to a stray `\tmp` at the drive root; win32 now uses `os.tmpdir()`, posix keeps `/tmp` unchanged
+- **Windows: `send_file` no longer rejects legitimate files over path casing** — realpath containment now compares case-insensitively on win32, where both spellings are literally the same file. Posix comparison stays byte-exact
+
 ## [0.31.0] - 2026-12-11
 
 ### Added
