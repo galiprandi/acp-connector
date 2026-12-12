@@ -1,4 +1,5 @@
 import type {
+  AvailableCommand,
   ContentBlock,
   SessionConfigOption,
   SessionConfigSelectGroup,
@@ -37,6 +38,34 @@ const TOOL_KIND_ICONS: Record<string, string> = {
   think: '🧠',
 };
 const MAX_QUEUE = 100;
+
+/**
+ * Namespace for agent commands in platform menus (`acp_compact`), so they
+ * never collide with bridge commands. Telegram command names only allow
+ * lowercase letters, digits and underscores, which rules out a colon.
+ */
+export const AGENT_COMMAND_PREFIX = 'acp_';
+
+/**
+ * Resolve user text to an agent command. The command must be advertised by
+ * the agent, either bare (`/compact`) or under the bridge namespace
+ * (`/acp_compact`); the latter is rewritten to what the agent expects.
+ */
+export function resolveAgentCommand(
+  text: string,
+  commands: AvailableCommand[] | null | undefined
+): string | null {
+  const trimmed = text.trim();
+  if (trimmed.includes('\n')) return null;
+  const match = /^\/([A-Za-z0-9_:-]+)(?:\s+(.*))?$/.exec(trimmed);
+  if (!match?.[1]) return null;
+  const advertised = (name: string) => commands?.some((c) => c.name === name) ?? false;
+  if (advertised(match[1])) return trimmed;
+  if (!match[1].startsWith(AGENT_COMMAND_PREFIX)) return null;
+  const bare = match[1].slice(AGENT_COMMAND_PREFIX.length);
+  if (!advertised(bare)) return null;
+  return `/${bare}${match[2] ? ` ${match[2]}` : ''}`;
+}
 
 export interface BaseBotOpts {
   acp: AcpClient;
@@ -1675,6 +1704,17 @@ export abstract class BaseBot implements PlatformBot {
     this._processQueue();
   }
 
+  /**
+   * Agent slash commands (`/compact`, `/rename <title>`) are advertised via
+   * `available_commands_update` and invoked by sending `/name args` as the
+   * prompt text — the agent parses it itself. Any decoration (identity
+   * prefix, reply context) breaks that parse, so advertised commands are
+   * forwarded verbatim.
+   */
+  private _agentCommand(text: string): string | null {
+    return resolveAgentCommand(text, this.acp.availableCommands);
+  }
+
   protected async _processQueue(): Promise<void> {
     if (this.busy || this.queue.length === 0) return;
 
@@ -1731,15 +1771,19 @@ export abstract class BaseBot implements PlatformBot {
     // User messages carry sender identity: prepend `[Platform/Chat] Name:`
     // so the agent knows who is talking and which alias to reply to.
     // Injected sources (cron/http/a2a/reminders) have no sender — their
-    // prompts already carry a `[source]` label.
-    const promptPayload = item.sender
-      ? blocks
-        ? [
-            { type: 'text' as const, text: identityPrefix(this.platformName, item.sender) },
-            ...blocks,
-          ]
-        : `${identityPrefix(this.platformName, item.sender)}${text}`
-      : blocks || text;
+    // prompts already carry a `[source]` label. Advertised agent commands
+    // are the exception: they must reach the agent undecorated.
+    const agentCommand = this._agentCommand(text);
+    const promptPayload = agentCommand
+      ? agentCommand
+      : item.sender
+        ? blocks
+          ? [
+              { type: 'text' as const, text: identityPrefix(this.platformName, item.sender) },
+              ...blocks,
+            ]
+          : `${identityPrefix(this.platformName, item.sender)}${text}`
+        : blocks || text;
 
     let errorMsg: string | undefined;
     try {
@@ -1904,8 +1948,14 @@ export abstract class BaseBot implements PlatformBot {
   /** Platform-specific typing action for an explicit channel. No-op default. */
   protected _sendTypingTo(_channelId: string | number): void {}
 
-  /** Delete a bot message in the current channel. No-op default (platforms override). */
+  /** Delete a bot message in the current channel. No-op default. */
   protected async _deleteMessage(_messageId: string | number): Promise<void> {}
+
+  /**
+   * Hook for platforms that mirror the agent's command list in their own UI
+   * (Telegram's setMyCommands). No-op default.
+   */
+  protected _onAgentCommands(_commands: AvailableCommand[]): void {}
 
   // biome-ignore lint/suspicious/noExplicitAny: SDK update types are complex and dynamic
   protected _handleUpdate(update: any): void {
@@ -2005,6 +2055,7 @@ export abstract class BaseBot implements PlatformBot {
       case 'available_commands_update':
         if (update.availableCommands) {
           this.acp.availableCommands = update.availableCommands;
+          this._onAgentCommands(update.availableCommands);
         }
         break;
       case 'config_option_update':

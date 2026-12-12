@@ -38,7 +38,7 @@ Both Telegram and Discord support these commands. The bridge intercepts them bef
 
 `/sessions new` and `/sessions <n|id>` are refused while the agent is busy — use `/stop` first. `/sessions` gracefully degrades with an error message if the agent doesn't support `session/list`. `/sessions rm` cannot delete the active session (use `/sessions new` first). `/config` reports "No config options reported by the agent" if the agent exposes neither `configOptions` nor modes.
 
-`/help` lists only the built-in bridge commands. Slash commands the agent advertises via `available_commands_update` are not shown in `/help`, but typing an agent command still forwards it to the agent as a prompt.
+`/help` lists only the built-in bridge commands. Slash commands the agent advertises via `available_commands_update` are not shown in `/help`, but typing one forwards it to the agent verbatim (without the sender prefix) so the agent can parse it as a command. On Telegram they are also added to the `/` menu under the `acp_` namespace (`/acp_compact`), which is rewritten to `/compact` before it reaches the agent — the namespace keeps agent commands from colliding with bridge commands, and Telegram command names cannot carry a colon. Names Telegram cannot express (hyphens or other punctuation) are skipped for the menu; typing them still works. Commands the agent does not advertise travel as ordinary prompt text.
 
 ### Initial session mode
 

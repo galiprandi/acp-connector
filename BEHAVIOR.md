@@ -281,19 +281,27 @@
 - delegates bridge commands to onCommand
 - denies group callbacks when allowedUserIds is empty
 - denies permission callbacks from non-operator users in groups
+- does not re-register the menu when the command set is unchanged
+- does not treat a multi-line message as an agent command
 - drops injected prompts when the queue is full
 - drops user messages when the queue is full
 - enqueuePrompt adds to queue and processes
 - enqueuePrompt with onComplete calls it with error on failure
 - enqueuePrompt with onComplete calls it with response after processing
 - falls back to plain text on markdown parse error
+- forwards an advertised agent command verbatim, without the identity prefix
 - forwards thoughts when showThoughts=true
 - forwards to agent when onCommand returns false
 - handles agent_message (full message)
 - hides plan update when showPlan is false
 - hides tool_call update when showTools is false
+- ignores a namespaced command the agent does not advertise
 - ignores thoughts when showThoughts=false
+- keeps command arguments when forwarding an agent command
+- keeps the identity prefix for commands the agent does not advertise
+- keeps the identity prefix when the agent advertises no commands
 - keeps typing while busy (interval resend)
+- namespaces agent commands and drops names Telegram cannot express
 - notifyAgentExit sends a reconnect button to allowed chats
 - permission answered in time does not auto-cancel
 - permission never times out when timeout is disabled
@@ -303,7 +311,9 @@
 - queues and forwards text to ACP
 - reconnect button triggers acp.restart and confirms
 - reconnect failure edits the message with the error
+- refreshes the menu when the agent advertises commands
 - registers chat aliases from inbound messages
+- registers the agent commands in the Telegram menu
 - rejects non-text messages
 - rejects permission callbacks from a stale message
 - rejects unauthorized chat ID
@@ -311,6 +321,7 @@
 - renders tool_call update when showTools is true
 - renders tool_call_update with updated status
 - responds with chat ID in setup mode (empty allowlist)
+- rewrites the namespaced command to what the agent expects
 - sendFile delivers documents and photos to the given chat
 - sends error message on prompt failure
 - sends error message when acp.prompt() rejects
