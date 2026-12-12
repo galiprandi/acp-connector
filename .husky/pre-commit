@@ -1,1 +1,1 @@
-pnpm lint && pnpm behavior
+pnpm lint && pnpm behavior && git add BEHAVIOR.md
