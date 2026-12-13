@@ -409,9 +409,11 @@
 - heartbeat re-sends composed rich content while the turn is open
 - heartbeat refreshes a silent turn with the plain empty draft, never empty rich blocks
 - omits canStop when nativeStopButton is false
+- omits the blocks key entirely when all process sections are disabled
 - persists only the clean response at turn end
 - sends an empty draft at turn start (native Thinking…)
 - streams composed sections into the draft, not a real message
+- treats whitespace-only streamed text as empty markdown
 
 ## Module: interactive UI (buttons)
 - /config mode renders picker buttons with ✓ on the current and a Back row

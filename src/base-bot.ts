@@ -2028,7 +2028,7 @@ export abstract class BaseBot implements PlatformBot {
    * Returns null when there is nothing to show yet (the empty draft is
    * already rendering the native Thinking… placeholder).
    */
-  protected _composeRichDraft(): { blocks: unknown[]; markdown?: string } | null {
+  protected _composeRichDraft(): { blocks?: unknown[]; markdown?: string } | null {
     const blocks: unknown[] = [];
     if (this.showThoughts && this.thoughtBuffer.trim()) {
       const tail = this.thoughtBuffer.slice(-600).trim();
@@ -2064,9 +2064,16 @@ export abstract class BaseBot implements PlatformBot {
         blocks: [{ type: 'paragraph', text: this.planText.replace(/^📋 Plan\n/, '') }],
       });
     }
-    const markdown = this.streamBuffer || undefined;
+    // The API rejects rich drafts with an empty blocks array even when
+    // markdown carries text (RICH_MESSAGE_EMPTY) — the key must be absent
+    // entirely, not empty. Whitespace-only markdown reads as empty too,
+    // so it only rides along when it has visible content.
+    const markdown = this.streamBuffer.trim() ? this.streamBuffer : undefined;
     if (blocks.length === 0 && !markdown) return null;
-    return markdown ? { blocks, markdown } : { blocks };
+    const rich: { blocks?: unknown[]; markdown?: string } = {};
+    if (blocks.length > 0) rich.blocks = blocks;
+    if (markdown) rich.markdown = markdown;
+    return rich;
   }
 
   /** Whether the platform carries rich-block drafts. */
@@ -2077,7 +2084,7 @@ export abstract class BaseBot implements PlatformBot {
   /** Send/update the rich draft — platforms without support never get here. */
   protected async _sendRichDraftToPlatform(
     _draftId: number,
-    _rich: { blocks: unknown[]; markdown?: string },
+    _rich: { blocks?: unknown[]; markdown?: string },
     _opts?: { canStop?: boolean }
   ): Promise<void> {
     throw new Error('rich drafts unsupported');

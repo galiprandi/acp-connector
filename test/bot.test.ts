@@ -2709,8 +2709,79 @@ describe('BridgeBot native drafts', () => {
       canStop: true,
     });
     for (const call of mockT.sendRichDraft.mock.calls) {
-      expect(call[2].blocks.length).toBeGreaterThan(0);
+      const rich = call[2];
+      const hasBlocks = Array.isArray(rich.blocks) && rich.blocks.length > 0;
+      const hasMarkdown = typeof rich.markdown === 'string' && rich.markdown.trim().length > 0;
+      expect(hasBlocks || hasMarkdown).toBe(true);
     }
+    delete mockT.sendRichDraft;
+  });
+
+  it('omits the blocks key entirely when all process sections are disabled', async () => {
+    // Regression: with showThoughts/showTools/showPlan all false the composer
+    // sent {blocks: [], markdown} — the live API rejects an empty blocks
+    // array as RICH_MESSAGE_EMPTY even when markdown carries text, so the
+    // draft degraded on the first content flush of every turn and the user
+    // saw the bubble die and the text restart in a classic message.
+    const acp = createMockAcp();
+    mockT.sendDraft = vi.fn(async (): Promise<Result<void>> => [null, undefined]);
+    mockT.sendRichDraft = vi.fn(async (): Promise<Result<void>> => [null, undefined]);
+    const bot = new BridgeBot({
+      acp: acp as unknown as AcpClient,
+      transport: mockT,
+      allowedChatIds: [123],
+      agentCmd: 'acp-agent serve',
+      showThoughts: false,
+      showTools: false,
+      showPlan: false,
+    });
+    await bot.start();
+    acp._pushUpdate({
+      kind: 'update',
+      update: {
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text: 'streaming answer' },
+      },
+    });
+    await onMessage({ chat: { id: 123 }, text: 'hi' });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(mockT.sendRichDraft.mock.calls.length).toBeGreaterThan(0);
+    for (const call of mockT.sendRichDraft.mock.calls) {
+      const rich = call[2];
+      expect('blocks' in rich).toBe(false);
+      expect(rich.markdown).toContain('streaming answer');
+    }
+    delete mockT.sendRichDraft;
+  });
+
+  it('treats whitespace-only streamed text as empty markdown', async () => {
+    // The API also rejects whitespace-only markdown — leading chunk noise
+    // (newlines/indentation) must not trigger a degrading rejection.
+    const acp = createMockAcp();
+    mockT.sendDraft = vi.fn(async (): Promise<Result<void>> => [null, undefined]);
+    mockT.sendRichDraft = vi.fn(async (): Promise<Result<void>> => [null, undefined]);
+    const bot = new BridgeBot({
+      acp: acp as unknown as AcpClient,
+      transport: mockT,
+      allowedChatIds: [123],
+      agentCmd: 'acp-agent serve',
+      showThoughts: false,
+      showTools: false,
+      showPlan: false,
+    });
+    await bot.start();
+    acp._pushUpdate({
+      kind: 'update',
+      update: {
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text: '\n  \n' },
+      },
+    });
+    await onMessage({ chat: { id: 123 }, text: 'hi' });
+    await vi.advanceTimersByTimeAsync(1000);
+    // Nothing real composed — the rich path never fires, the plain empty
+    // draft keeps the native Thinking… alive instead.
+    expect(mockT.sendRichDraft).not.toHaveBeenCalled();
     delete mockT.sendRichDraft;
   });
 
@@ -2759,13 +2830,22 @@ describe('BridgeBot native drafts', () => {
     mockT.sendDraft = vi.fn(async (): Promise<Result<void>> => [null, undefined]);
     const richRejections: string[] = [];
     mockT.sendRichDraft = vi.fn(
-      async (_chat: number, _seq: number, rich: { blocks: unknown[] }): Promise<Result<void>> => {
-        if (!rich.blocks || rich.blocks.length === 0) {
-          richRejections.push('empty blocks rejected');
+      async (
+        _chat: number,
+        _seq: number,
+        rich: { blocks?: unknown[]; markdown?: string }
+      ): Promise<Result<void>> => {
+        // Empirically verified against the live Bot API: a rich draft is
+        // rejected as RICH_MESSAGE_EMPTY when it carries no real content —
+        // empty/absent blocks AND absent or whitespace-only markdown.
+        const hasBlocks = Array.isArray(rich.blocks) && rich.blocks.length > 0;
+        const hasMarkdown = typeof rich.markdown === 'string' && rich.markdown.trim().length > 0;
+        if (!hasBlocks && !hasMarkdown) {
+          richRejections.push('rich message empty rejected');
           return [
             {
               kind: 'api',
-              message: 'Bad Request: rich message blocks are empty',
+              message: 'Bad Request: RICH_MESSAGE_EMPTY',
               retryable: false,
             },
             undefined,
