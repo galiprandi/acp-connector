@@ -5,6 +5,11 @@ All notable changes to acp-connector will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.33.0] - 2026-12-13
+
+### Breaking
+- **`/config` renamed to `/settings`** — Telegram's global-command guidance lists `/settings` as a required surface with UI shortcuts in the bot profile; the platform-native name wins over the documented divergence. `/config` disappears entirely with no alias: typing it returns unknown command. Every surface renamed — command dispatch, `/help`, picker footers, drill-downs, `/start` copy, `setMyCommands` registration. Verified against the real-agent matrix (devin/opencode/dsh/agy, 60/60)
+
 ## [0.32.0] - 2026-12-13
 
 ### Added
