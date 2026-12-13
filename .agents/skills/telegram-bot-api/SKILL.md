@@ -142,9 +142,14 @@ Telegram offers no queue-UX pattern; these are the honest options, in order
 of alignment with platform semantics:
 
 1. **Reaction on the queued user message** — the only persistent, honest,
-   noiseless surface. 👀 = acknowledged/received is the community-standard
-   choice (😴 reads as "bot asleep" — ambiguous). Cleared or evolved when
-   processing starts.
+   noiseless surface. DECISION (2026-12-13, validated visually with the
+   user): **👀 = queued** ("seen, wait your turn" — single-purpose, the
+   consistency itself teaches the meaning), **✍ = transcribing voice**
+   (literally writing speech down), **no processing reaction** — the
+   reaction clears exactly when the turn starts because draft+typing take
+   over with far richer live feedback. 😴/⏳-style "waiting" emoji either
+   don't exist in the valid set or read as "bot asleep/hung". Discord
+   is free-form: keeps ⏳ for queued.
 2. **Nothing else official exists** — no "position in queue" primitive, no
    progress API for non-active items. Extra text messages ("you are 2nd in
    line") are noise the guidelines implicitly discourage (§1.1 speed,

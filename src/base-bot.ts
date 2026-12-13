@@ -101,7 +101,7 @@ export interface QueueItem {
   onChunk?: (chunk: string) => void;
   /** Original user message id — used to react/clear a queued indicator. */
   messageId?: string | number;
-  /** True if a ⏳ reaction was added to messageId while queued. */
+  /** True if a queued reaction was added to messageId while waiting. */
   queuedReaction?: boolean;
   /** Sender/chat identity — prefixes the prompt so the agent knows who is talking. */
   sender?: SenderInfo;
@@ -1644,8 +1644,8 @@ export abstract class BaseBot implements PlatformBot {
 
   /**
    * Enqueue a user-sent message. If the bot is busy, reacts to the user's
-   * message with ⏳ to signal it's queued; the reaction is cleared when the
-   * item starts processing.
+   * message with a queued indicator (👀 on Telegram, ⏳ on Discord) to signal
+   * it's queued; the reaction is cleared when the item starts processing.
    */
   protected _enqueueUserMessage(
     channelId: string | number,

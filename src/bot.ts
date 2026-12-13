@@ -316,7 +316,7 @@ export class BridgeBot extends BaseBot {
     channelId: string | number,
     messageId: string | number
   ): Promise<void> {
-    this._must(await (this.transport.react?.(channelId, messageId, '😴') ?? [null, undefined]));
+    this._must(await (this.transport.react?.(channelId, messageId, '👀') ?? [null, undefined]));
   }
 
   protected async _clearQueuedReaction(
@@ -324,7 +324,7 @@ export class BridgeBot extends BaseBot {
     messageId: string | number
   ): Promise<void> {
     this._must(
-      await (this.transport.react?.(channelId, messageId, '😴', true) ?? [null, undefined])
+      await (this.transport.react?.(channelId, messageId, '👀', true) ?? [null, undefined])
     );
   }
 
@@ -332,9 +332,9 @@ export class BridgeBot extends BaseBot {
     channelId: string | number,
     messageId: string | number
   ): Promise<void> {
-    // Telegram only allows a fixed emoji set for reactions — 🤔 signals
-    // "processing" (🎧/🎙/👂 are not in the allowed list).
-    this._must(await (this.transport.react?.(channelId, messageId, '🤔') ?? [null, undefined]));
+    // Telegram only allows a fixed emoji set for reactions — ✍ signals
+    // transcription (writing speech down; 🎧/🎙/👂 are not in the allowed list).
+    this._must(await (this.transport.react?.(channelId, messageId, '✍') ?? [null, undefined]));
   }
 
   protected async _clearTranscribingReaction(
@@ -342,7 +342,7 @@ export class BridgeBot extends BaseBot {
     messageId: string | number
   ): Promise<void> {
     this._must(
-      await (this.transport.react?.(channelId, messageId, '🤔', true) ?? [null, undefined])
+      await (this.transport.react?.(channelId, messageId, '✍', true) ?? [null, undefined])
     );
   }
 

@@ -359,7 +359,7 @@
 - sendMessage to a foreign chatId is a no-op
 
 ## Module: queued reaction
-- adds 😴 reaction to user message while bot is busy
+- adds 👀 reaction to user message while bot is busy
 - clears the reaction when the queued item starts processing
 - does not react when bot is not busy
 

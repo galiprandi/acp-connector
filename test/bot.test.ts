@@ -1926,7 +1926,7 @@ describe('queued reaction', () => {
     vi.useRealTimers();
   });
 
-  it('adds 😴 reaction to user message while bot is busy', async () => {
+  it('adds 👀 reaction to user message while bot is busy', async () => {
     const { bot, acp } = createBot();
     await bot.start();
     const handler = onMessage;
@@ -1942,7 +1942,7 @@ describe('queued reaction', () => {
     await handler({ chat: { id: 123 }, message_id: 1, text: 'first prompt' });
     await handler({ chat: { id: 123 }, message_id: 2, text: 'second prompt' });
 
-    expect(mockT.react).toHaveBeenCalledWith(123, 2, '😴');
+    expect(mockT.react).toHaveBeenCalledWith(123, 2, '👀');
     release?.({ kind: 'stop', stopReason: 'end_turn' });
     await vi.advanceTimersByTimeAsync(1000);
   });
@@ -1965,7 +1965,7 @@ describe('queued reaction', () => {
     release?.({ kind: 'stop', stopReason: 'end_turn' });
     await vi.advanceTimersByTimeAsync(1000);
 
-    expect(mockT.react).toHaveBeenCalledWith(123, 2, '😴', true);
+    expect(mockT.react).toHaveBeenCalledWith(123, 2, '👀', true);
   });
 
   it('does not react when bot is not busy', async () => {
@@ -2112,7 +2112,7 @@ describe('/queue and /status', () => {
       rich: true,
     });
     // Cleared the queued reaction on the removed item
-    expect(mockT.react).toHaveBeenCalledWith(123, 2, '😴', true);
+    expect(mockT.react).toHaveBeenCalledWith(123, 2, '👀', true);
     unblock();
     await vi.advanceTimersByTimeAsync(1000);
   });

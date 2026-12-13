@@ -28,7 +28,7 @@
 5. Agent responses **stream back live**: Telegram private chats use native ephemeral drafts (`sendMessageDraft`/`sendRichMessageDraft` — instant "Thinking…", collapsible thought/tool/plan sections, clean final message), while groups and Discord stream via message edits. The update stream is drained concurrently with the in-flight `session/prompt` (which only resolves at turn end), so mid-turn content reaches the chat in real time
 6. **Permissions** are forwarded as inline buttons (or auto-approved)
 
-When a prompt arrives while the bot is busy, the bridge reacts to the user's message with a queued indicator (😴 on Telegram, ⏳ on Discord) and clears it once the prompt starts processing.
+When a prompt arrives while the bot is busy, the bridge reacts to the user's message with a queued indicator (👀 on Telegram, ⏳ on Discord) and clears it once the prompt starts processing.
 
 Replying to a message (Telegram `reply_to_message`, Discord `msg.reference`) injects the quoted text as context: the prompt is forwarded as `[in reply to @user: "quoted text"] your prompt`, truncated at 300 chars. Works on both text and media captions.
 
