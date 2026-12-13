@@ -710,10 +710,9 @@ export class BridgeBot extends BaseBot {
   }
 
   protected _sendTypingTo(chatId: string | number): void {
-    // Native drafts supersede the typing indicator on Telegram: the empty
-    // draft already renders 'Thinking…' continuously, without the 5s
-    // expiry dance. Typing stays for platforms without drafts (Discord).
-    if (this.draftActive) return;
+    // Typing runs even with native drafts active: they coexist fine, and
+    // the top-bar indicator is the only feedback left if the draft dies
+    // mid-turn (API rejection, network blip, client discard).
     if (!this.transport.typing) return;
     void this.transport.typing(chatId).then(([e]) => {
       if (e) log.debug(`typing indicator failed (${e.kind}): ${e.message}`);
