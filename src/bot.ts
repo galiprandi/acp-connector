@@ -19,6 +19,14 @@ const TG_MAX_LEN = 4096;
 const TG_CAPTION_MAX = 1024;
 const TG_IMAGE_EXTS = new Set(['jpg', 'jpeg', 'png', 'gif', 'webp']);
 
+/** Error with the transport failure kind attached — the flush needs it to
+ * tell transient drops (network blip, 429) from permanent rejections. */
+function transportError(e: { kind: string; message: string }): Error {
+  const err = new Error(`${e.kind}: ${e.message}`);
+  (err as Error & { transportKind?: string }).transportKind = e.kind;
+  return err;
+}
+
 /**
  * Prompt provenance. 'job'/'agent-job' come from the unified job
  * scheduler (operator vs agent-managed — agent jobs are remote content);
@@ -695,7 +703,7 @@ export class BridgeBot extends BaseBot {
     const chatId = this._currentChannel() as number;
     if (!chatId || !this.transport.sendRichDraft) throw new Error('rich drafts unsupported');
     const [e] = await this.transport.sendRichDraft(chatId, draftId, rich, opts);
-    if (e) throw new Error(`${e.kind}: ${e.message}`);
+    if (e) throw transportError(e);
   }
 
   protected async _sendDraftToPlatform(
@@ -706,7 +714,7 @@ export class BridgeBot extends BaseBot {
     const chatId = this._currentChannel() as number;
     if (!chatId || !this.transport.sendDraft) throw new Error('drafts unsupported');
     const [e] = await this.transport.sendDraft(chatId, draftId, text, opts);
-    if (e) throw new Error(`${e.kind}: ${e.message}`);
+    if (e) throw transportError(e);
   }
 
   protected _sendTypingTo(chatId: string | number): void {

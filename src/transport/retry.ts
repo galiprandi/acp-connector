@@ -7,6 +7,11 @@ export interface RetryOpts {
   baseDelayMs?: number;
   /** Cap on computed delay. Default 15000. */
   maxDelayMs?: number;
+  /** Return rate_limited failures immediately instead of waiting out
+   * retryAfterMs — correct for streaming-draft frames, where official
+   * guidance is to drop frames on 429 (the next frame supersedes anyway)
+   * rather than queue them and deepen the flood. */
+  dropOnRateLimited?: boolean;
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -30,6 +35,7 @@ export async function withRetry<T>(
     last = await fn();
     const e = last[0];
     if (!e || !retryable(e) || i === attempts - 1) return last;
+    if (e.kind === 'rate_limited' && opts.dropOnRateLimited) return last;
     const backoff = Math.min(e.retryAfterMs ?? base * 2 ** i, max);
     await sleep(backoff * (0.5 + Math.random() * 0.5));
   }

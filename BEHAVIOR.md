@@ -403,6 +403,7 @@
 
 ## Module: BridgeBot native drafts
 - a draft API rejecting empty rich blocks never fires across a silent turn (smoke)
+- a rate-limited draft frame drops without degrading the draft
 - composes rich drafts with native thinking and collapsible tool details
 - does not use drafts when nativeDrafts is false
 - falls back to classic streaming when the draft errors
@@ -414,6 +415,7 @@
 - sends an empty draft at turn start (native Thinking…)
 - streams composed sections into the draft, not a real message
 - treats whitespace-only streamed text as empty markdown
+- typing yields to draft frames while streaming and resumes in silence
 
 ## Module: interactive UI (buttons)
 - /config mode renders picker buttons with ✓ on the current and a Back row

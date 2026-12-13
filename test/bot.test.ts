@@ -2785,6 +2785,115 @@ describe('BridgeBot native drafts', () => {
     delete mockT.sendRichDraft;
   });
 
+  it('typing yields to draft frames while streaming and resumes in silence', async () => {
+    // Official rate budget: drafts and sendChatAction share 40 calls/30s per
+    // chat — typing must never compete with streaming frames. While frames
+    // flow the loop skips; in silent stretches it covers the feedback gap.
+    const acp = createMockAcp();
+    // The chunk arrives as the first update, then the turn hangs open like
+    // a long silent tool stretch — full control of the frame timing.
+    let served = false;
+    acp.nextUpdate = vi.fn(async () => {
+      if (!served) {
+        served = true;
+        return {
+          kind: 'update',
+          update: {
+            sessionUpdate: 'agent_message_chunk',
+            content: { type: 'text', text: 'streaming content' },
+          },
+        } as MockAcpUpdate;
+      }
+      return new Promise(() => {});
+    });
+    mockT.sendDraft = vi.fn(async (): Promise<Result<void>> => [null, undefined]);
+    mockT.sendRichDraft = vi.fn(async (): Promise<Result<void>> => [null, undefined]);
+    const bot = new BridgeBot({
+      acp: acp as unknown as AcpClient,
+      transport: mockT,
+      allowedChatIds: [123],
+      agentCmd: 'acp-agent serve',
+    });
+    await bot.start();
+    await onMessage({ chat: { id: 123 }, text: 'hi' });
+    // The flush lands within the first second and stamps lastDraftFrameAt.
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(mockT.sendRichDraft.mock.calls.length).toBeGreaterThan(0);
+    const typingAfterFlush = mockT.typing.mock.calls.length;
+    // Frame fresh — the 3s loop tick must skip typing entirely.
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(mockT.typing.mock.calls.length).toBe(typingAfterFlush);
+    // 3s+ without frames (silent stretch) — the loop covers the gap.
+    await vi.advanceTimersByTimeAsync(3500);
+    expect(mockT.typing.mock.calls.length).toBeGreaterThan(typingAfterFlush);
+    delete mockT.sendRichDraft;
+  });
+
+  it('a rate-limited draft frame drops without degrading the draft', async () => {
+    // On 429 frames must drop, not degrade the whole turn to classic
+    // streaming — the next frame supersedes and the bubble survives.
+    const acp = createMockAcp();
+    // chunk1 → flush rejected as rate_limited; chunk2 gated until the first
+    // frame already dropped, proving the next frame still uses the rich path.
+    let phase = 0;
+    let gateOpen = () => {};
+    const gate = new Promise<void>((r) => {
+      gateOpen = r;
+    });
+    acp.nextUpdate = vi.fn(async () => {
+      if (phase === 0) {
+        phase = 1;
+        return {
+          kind: 'update',
+          update: {
+            sessionUpdate: 'agent_message_chunk',
+            content: { type: 'text', text: 'chunk one' },
+          },
+        } as MockAcpUpdate;
+      }
+      if (phase === 1) {
+        await gate;
+        phase = 2;
+        return {
+          kind: 'update',
+          update: {
+            sessionUpdate: 'agent_message_chunk',
+            content: { type: 'text', text: ' chunk two' },
+          },
+        } as MockAcpUpdate;
+      }
+      return new Promise(() => {});
+    });
+    mockT.sendDraft = vi.fn(async (): Promise<Result<void>> => [null, undefined]);
+    let rejectOnce = true;
+    mockT.sendRichDraft = vi.fn(async (): Promise<Result<void>> => {
+      if (rejectOnce) {
+        rejectOnce = false;
+        return [{ kind: 'rate_limited', message: 'Too Many Requests' } as never, null];
+      }
+      return [null, undefined];
+    });
+    const bot = new BridgeBot({
+      acp: acp as unknown as AcpClient,
+      transport: mockT,
+      allowedChatIds: [123],
+      agentCmd: 'acp-agent serve',
+    });
+    await bot.start();
+    await onMessage({ chat: { id: 123 }, text: 'hi' });
+    // First flush fires and drops as rate_limited.
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(mockT.sendRichDraft.mock.calls.length).toBe(1);
+    expect(mockT.send).not.toHaveBeenCalled();
+    // Second chunk flows after the drop — the draft must still be on the
+    // rich path (degradation would stream classic messages instead).
+    gateOpen();
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(mockT.sendRichDraft.mock.calls.length).toBeGreaterThan(1);
+    expect(mockT.send).not.toHaveBeenCalled();
+    delete mockT.sendRichDraft;
+  });
+
   it('heartbeat re-sends composed rich content while the turn is open', async () => {
     const acp = createMockAcp();
     // First update surfaces the thought, then the agent goes silent (hangs)

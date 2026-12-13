@@ -1708,20 +1708,23 @@ export abstract class BaseBot implements PlatformBot {
       this.draftActive = true;
       this.draftSeq += 1;
       const seq = this.draftSeq;
-      this._sendDraftToPlatform(seq, '', { canStop: this.nativeStopButton }).catch((err) => {
-        if (this.draftSeq === seq) {
-          this.draftActive = false;
-          log.warn(
-            `initial draft failed — classic streaming for this turn: ${err instanceof Error ? err.message : err}`
-          );
-        }
-      });
+      this._sendDraftToPlatform(seq, '', { canStop: this.nativeStopButton })
+        .then(() => {
+          this.lastDraftFrameAt = Date.now();
+        })
+        .catch((err) => {
+          if (this.draftSeq === seq) {
+            this.draftActive = false;
+            log.warn(
+              `initial draft failed — classic streaming for this turn: ${err instanceof Error ? err.message : err}`
+            );
+          }
+        });
       this._startDraftHeartbeat();
     }
-    // Typing runs in every mode from turn start to turn end: the user
-    // wants the native 'typing…' indicator always-on. Streaming edits may
-    // clear it momentarily, but the 4s refresh keeps it effectively
-    // permanent — and the draft's rotating working line covers the gaps.
+    // Typing feedback runs from turn start to turn end, but yields to
+    // streaming draft frames: both share one per-chat rate budget, and the
+    // bubble is the better signal while content flows. See the loop itself.
     this._startTypingLoop();
     this.planText = '';
     const startedAtMs = Date.now();
@@ -1869,6 +1872,12 @@ export abstract class BaseBot implements PlatformBot {
       // A cancel is in flight — stop refreshing the indicator and let the
       // last one expire (~5s). The user already knows it's stopping.
       if (this.cancelState) return;
+      // Drafts and sendChatAction share one rate budget per chat (official
+      // docs: 20/5s and 40/30s), so typing never competes with streaming
+      // frames — while draft frames flow the bubble carries the feedback
+      // anyway. Typing covers exactly the complementary gap: silent tool
+      // stretches and the pre-draft window.
+      if (this.draftActive && Date.now() - this.lastDraftFrameAt < 3000) return;
       this._sendTypingIndicator();
     }, 3000);
     this.typingTimer.unref?.();
@@ -2174,9 +2183,18 @@ export abstract class BaseBot implements PlatformBot {
             canStop: this.nativeStopButton,
           });
         }
+        this.lastDraftFrameAt = Date.now();
       } catch (err) {
-        // Draft broke mid-turn (unsupported chat, API error) — degrade to
-        // classic send/edit streaming for the rest of the turn.
+        // Transient failures (network blip, 429) just drop this frame — the
+        // next flush or heartbeat supersedes it, and retrying would deepen
+        // the flood. Permanent rejections (the API saying the draft itself
+        // is invalid here) degrade to classic streaming for the rest of the
+        // turn: every future frame would fail the same way.
+        const kind = (err as Error & { transportKind?: string }).transportKind;
+        if (kind === 'network' || kind === 'rate_limited') {
+          log.debug(`draft frame dropped (${kind}): ${err instanceof Error ? err.message : err}`);
+          return;
+        }
         log.warn(
           `draft degraded to classic streaming: ${err instanceof Error ? err.message : err}`
         );
@@ -2273,14 +2291,23 @@ export abstract class BaseBot implements PlatformBot {
               canStop: this.nativeStopButton,
             })
           : this._sendDraftToPlatform(this.draftSeq, '', { canStop: this.nativeStopButton });
-        send.catch((err) => this._logDraftFailure('heartbeat', err));
+        // Heartbeat updates wipe typing too — re-arm once the refresh lands.
+        send
+          .then(() => {
+            this.lastDraftFrameAt = Date.now();
+            this._sendTypingIndicator();
+          })
+          .catch((err) => this._logDraftFailure('heartbeat', err));
       } else {
         const text = this._composeDisplay().slice(0, this.maxLen);
-        this._sendDraftToPlatform(this.draftSeq, text, { canStop: this.nativeStopButton }).catch(
-          (err) => this._logDraftFailure('heartbeat', err)
-        );
+        this._sendDraftToPlatform(this.draftSeq, text, { canStop: this.nativeStopButton })
+          .then(() => {
+            this.lastDraftFrameAt = Date.now();
+            this._sendTypingIndicator();
+          })
+          .catch((err) => this._logDraftFailure('heartbeat', err));
       }
-    }, 20000);
+    }, 15000);
     this.draftHeartbeatTimer.unref?.();
   }
 
@@ -2290,6 +2317,10 @@ export abstract class BaseBot implements PlatformBot {
       this.draftHeartbeatTimer = null;
     }
   }
+
+  /** Last time a streaming-draft frame was successfully sent — gates the
+   * typing loop so typing never competes with frames for the shared budget. */
+  protected lastDraftFrameAt = 0;
 
   private lastTypingRearmAt = 0;
 

@@ -544,17 +544,21 @@ export class TelegramTransport implements PlatformTransport {
     text: string,
     opts?: { canStop?: boolean }
   ): Promise<Result<void>> {
-    const [e] = await withRetry(() =>
-      tryC(
-        () =>
-          this.bot.api.sendMessageDraft({
-            chat_id: Number(chatId),
-            draft_id: draftId,
-            text,
-            ...(opts?.canStop ? { can_stop: true } : {}),
-          }),
-        mapTelegramError
-      )
+    // dropOnRateLimited: draft frames supersede each other — official guidance
+    // is to drop frames on 429 instead of queueing them into a deeper flood.
+    const [e] = await withRetry(
+      () =>
+        tryC(
+          () =>
+            this.bot.api.sendMessageDraft({
+              chat_id: Number(chatId),
+              draft_id: draftId,
+              text,
+              ...(opts?.canStop ? { can_stop: true } : {}),
+            }),
+          mapTelegramError
+        ),
+      { dropOnRateLimited: true }
     );
     if (e) {
       this._track(e);
@@ -571,17 +575,20 @@ export class TelegramTransport implements PlatformTransport {
     richMessage: { blocks?: unknown[]; markdown?: string },
     opts?: { canStop?: boolean }
   ): Promise<Result<void>> {
-    const [e] = await withRetry(() =>
-      tryC(
-        () =>
-          this.bot.api.sendRichMessageDraft({
-            chat_id: Number(chatId),
-            draft_id: draftId,
-            rich_message: richMessage,
-            ...(opts?.canStop ? { can_stop: true } : {}),
-          }),
-        mapTelegramError
-      )
+    // dropOnRateLimited: see sendDraft.
+    const [e] = await withRetry(
+      () =>
+        tryC(
+          () =>
+            this.bot.api.sendRichMessageDraft({
+              chat_id: Number(chatId),
+              draft_id: draftId,
+              rich_message: richMessage,
+              ...(opts?.canStop ? { can_stop: true } : {}),
+            }),
+          mapTelegramError
+        ),
+      { dropOnRateLimited: true }
     );
     if (e) {
       this._track(e);

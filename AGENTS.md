@@ -210,6 +210,16 @@ resume that fails, fall back to `session/new` with a warning — never a
 boot failure. `restoreLastSession: false` leaves session persistence off
 entirely. Legacy `config.sessionId` migrates into state on first boot.
 
+### Skills
+
+Repo skills live in `.agents/skills/` — read the relevant one BEFORE working
+in its area:
+
+- `telegram-bot-api` — **mandatory** before touching Telegram streaming,
+  drafts, typing or transport code. Official docs + measured platform facts.
+- `release-testing` — mandatory pre-release checklist.
+- `transcription-updates` — evaluating audio-transcription releases.
+
 ### Key principles
 
 - **Thin bridge**: no agent loop, no model provider, no tool ecosystem
@@ -230,7 +240,7 @@ entirely. Legacy `config.sessionId` migrates into state on first boot.
   `/time`, `/status`, `/help`, prompts, resume). Opt-in via `ACP_MATRIX=1`;
   agents without credentials run everything except prompt round-trips.
   **Mandatory before every release** — see
-  `.devin/skills/release-testing/SKILL.md` for the full pre-release
+  `.agents/skills/release-testing/SKILL.md` for the full pre-release
   checklist (unit + e2e + matrix + targeted smoke).
 
 ## BEHAVIOR.md (auto-generated)
@@ -259,7 +269,7 @@ When implementing or modifying ACP protocol features, **always test against both
 
 This ensures features degrade gracefully when an agent doesn't support them. Non-fatal errors (e.g. unsupported session mode) should log a warning and continue, not crash the bridge.
 
-**Regression policy (critical):** this is a published npm package consumed by real deployments (Telegram/Discord bots). Never ship a regression. Before every release, run the full checklist in `.devin/skills/release-testing/SKILL.md`:
+**Regression policy (critical):** this is a published npm package consumed by real deployments (Telegram/Discord bots). Never ship a regression. Before every release, run the full checklist in `.agents/skills/release-testing/SKILL.md`:
 
 1. Full suite green (`pnpm test`) + lint + typecheck — zero tolerance, no skipped tests
 2. `pnpm test:matrix` — the real-agent matrix (devin/opencode/dsh/agy) covering the command surface, prompts and resume
