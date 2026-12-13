@@ -216,7 +216,9 @@ Repo skills live in `.agents/skills/` — read the relevant one BEFORE working
 in its area:
 
 - `telegram-bot-api` — **mandatory** before touching Telegram streaming,
-  drafts, typing or transport code. Official docs + measured platform facts.
+  drafts, typing, reactions, queue feedback or transport code. Official docs
+  + measured platform facts + the feedback-surface taxonomy. Consult BEFORE
+  designing, never after failing.
 - `release-testing` — mandatory pre-release checklist.
 - `transcription-updates` — evaluating audio-transcription releases.
 

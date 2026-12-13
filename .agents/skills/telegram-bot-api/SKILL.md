@@ -1,14 +1,16 @@
 ---
 name: telegram-bot-api
-description: Mandatory reading before touching any Telegram streaming/draft/typing/transport code in acp-connector — official Bot API docs, verified platform behavior, rate limits and pitfalls. Guessing here cost us a full debugging session (2026-12-13); the docs had every answer.
+description: Mandatory reading before touching any Telegram streaming/draft/typing/reaction/feedback/transport code in acp-connector — official Bot API docs, verified platform behavior, rate limits and pitfalls. Guessing here cost us full debugging sessions (2026-12-13); the docs had every answer. Consult BEFORE designing, not after failing.
 ---
 
 # Telegram Bot API — authoritative sources
 
-**Rule: before modifying or implementing anything in the Telegram streaming
-path (`src/transport/telegram.ts`, draft/typing logic in `src/base-bot.ts`,
-`src/bot.ts`), read the relevant official doc first. Never invent platform
-behavior — verify it in the docs, then empirically against the live API.**
+**Rule: before modifying or implementing anything in the Telegram feedback
+path (`src/transport/telegram.ts`, draft/typing/reaction/queue-feedback logic
+in `src/base-bot.ts`, `src/bot.ts`), read the relevant official doc first.
+Never invent platform behavior — verify it in the docs, then empirically
+against the live API. Design decisions must start from what the platform
+officially supports, not from what we wish it supported.**
 
 The Telegram Bot API evolves fast (drafts arrived in Bot API 10.x, late
 2026). Training-data knowledge of it is stale or nonexistent. Every hour
@@ -33,15 +35,62 @@ spent guessing at platform behavior is wasted; the docs are precise.
 5. **`sendChatAction`** — https://core.telegram.org/bots/api/methods/sendchataction.md
    Typing indicator: lasts ≤5s, cleared when a message arrives. By platform
    design it covers only the pre-draft gap — it is NOT meant to run as
-   persistent feedback during streaming.
+   persistent feedback during streaming. Official guidance: use it only when a
+   response "will take a noticeable amount of time to arrive".
 6. **AI features for bots (MTProto-level streaming docs)** — https://core.telegram.org/api/bots/ai
    The rate limits and draft lifecycle semantics live HERE, not in the Bot API
    method pages. Mandatory before touching frame pacing.
 7. **Reference streaming-chatbot recipe** — https://telegram-bot-api.info/recipes/telegram-ai-chatbot.html
    Canonical end-to-end pattern (typing → empty draft → framed streaming →
    final sendMessage), including throttling rationale.
+8. **Streaming replies (features doc)** — https://core.telegram.org/bots/features
+   Official framing: drafts exist so the user doesn't wait for the complete
+   message; Thinking…/thinking blocks are *presentation*, never a transcript of
+   model reasoning; user-initiated Stop via `MessageGenerationStopped`.
+9. **`setMessageReaction`** — https://core.telegram.org/bots/api/methods/setmessagereaction.md
+   + **`ReactionTypeEmoji`** — https://core.telegram.org/bots/api/types/reactiontypeemoji.md
+   The ONLY persistent feedback surface for messages that are not being
+   actively processed. Strictly closed emoji set — read before choosing one.
+10. **Bot guidelines** — https://core.telegram.org/bots/guidelines
+    §1.1 Speed: Telegram's core design premise is fast bots. Long serialized
+    processing (agent queues) is NOT a case the platform designs for — no
+    official queue-UX pattern exists; we compose one from the surfaces above.
 
-## Verified platform facts (measured against the live API, 2026-12-13)
+## The three feedback surfaces — what each is officially FOR
+
+This taxonomy is the foundation of every feedback decision. Do not fight it:
+
+| Surface | Persistence | Official semantics | Use in the bridge |
+|---|---|---|---|
+| `sendChatAction` (typing) | ≤5s, auto-cleared by any bot message/draft activity | "something is happening right now" — pre-draft gap, short waits | transient states: pre-turn start, transcription, silent tool stretches |
+| Draft (plain/rich) | ephemeral, ~30s after last update | active generation streaming; Thinking… placeholder for silence | the turn's primary feedback while the agent works |
+| Reactions | persistent on the user's own message | no official semantics — compose freely within the closed emoji set | the ONLY way to mark queued/not-yet-processing items |
+
+**Key consequence**: a queued message cannot have a draft (nothing is
+generating) and typing for it would be a lie (nothing is processing). The
+reaction slot on the user's own message is the only honest persistent
+signal. Telegram prescribes nothing here — this composition is the correct
+reading of the official surfaces.
+
+## Reactions — verified facts (measured 2026-12-13)
+
+- The allowed emoji set is CLOSED and enforced server-side: 73 emoji listed
+  in `ReactionTypeEmoji`. Anything outside it → `400 REACTION_INVALID`.
+- **Empirically rejected** (despite community frameworks using them in docs):
+  ⏳ ⌛ ✅ ❌ ⚠️ 📥 🔄 ⏰. Frameworks like PraisonAI document status-reaction
+  state machines with these — they are broken in production. Never copy
+  emoji choices from third-party docs; test against the live API first.
+- Useful valid ones: 👀 (seen/ack — community-standard acknowledge), 🤔
+  (thinking/processing), ✍ (writing), 😴 (idle/waiting), 👍 👎 🔥 ⚡ 🤝 👨‍💻.
+- One reaction per bot per message; re-setting REPLACES it — a state machine
+  in a single slot is possible (ack → processing → done).
+- Empty `reaction: []` clears the bot's reaction.
+- Fails silently in channels where the bot can't react; reactions on service
+  messages rejected. Always fire-and-forget with `.catch()` — reaction
+  failure must never break a turn.
+- Bot reactions do NOT generate `message_reaction` updates back to the bot.
+
+## Verified platform facts — drafts & streaming (measured 2026-12-13)
 
 - **Rate budget is SHARED**: max 20 calls/5s and 40 calls/30s per chat, and
   `sendChatAction` counts against the same budget as draft updates (MTProto
@@ -63,6 +112,20 @@ spent guessing at platform behavior is wasted; the docs are precise.
 - **One `draft_id` per answer** — same id animates in place; new id replaces.
 - Plain empty draft (`text: ''`) is valid and shows "Thinking…".
 
+## Typing indicator — measured behavior
+
+- All 11 chat actions accepted (typing, upload_photo, record_video,
+  upload_video, record_voice, upload_voice, upload_document, choose_sticker,
+  find_location, record_video_note, upload_video_note) — clients render
+  distinct labels per action; consider `upload_document`/`record_voice` when
+  the agent produces files or processes voice, instead of generic typing.
+- Expires ≤5s unless re-sent; the loop runs every 3s.
+- **Draft updates and messages clear it server-side** — during active
+  streaming it flickers uselessly. Don't fight this: yield typing to frames,
+  let it own the silent stretches (design implemented 2026-12-13).
+- Empirically inconsistent across clients when competing with drafts —
+  it is best-effort redundancy, never the primary feedback. The bubble is.
+
 ## End-of-turn / lifecycle rules
 
 - ALWAYS finalize: every exit path (done, error, cancel, timeout) persists a
@@ -73,6 +136,22 @@ spent guessing at platform behavior is wasted; the docs are precise.
 - `skip_entity_detection`, `is_rtl`, media embedding exist in InputRichMessage
   — check before reinventing formatting hacks.
 
+## Queue/busy feedback — design space (officially unconstrained)
+
+Telegram offers no queue-UX pattern; these are the honest options, in order
+of alignment with platform semantics:
+
+1. **Reaction on the queued user message** — the only persistent, honest,
+   noiseless surface. 👀 = acknowledged/received is the community-standard
+   choice (😴 reads as "bot asleep" — ambiguous). Cleared or evolved when
+   processing starts.
+2. **Nothing else official exists** — no "position in queue" primitive, no
+   progress API for non-active items. Extra text messages ("you are 2nd in
+   line") are noise the guidelines implicitly discourage (§1.1 speed,
+   minimal chatter) and they also consume the shared rate budget.
+3. `/queue` command for operator inspection already exists — that's the
+   escape hatch, not the primary UX.
+
 ## How to verify new behavior
 
 Empirical probes against the live API are cheap and definitive — drafts are
@@ -82,6 +161,11 @@ ephemeral, so testing leaves no residue in the chat:
 curl -X POST "https://api.telegram.org/bot$TOKEN/sendRichMessageDraft" \
   -H 'content-type: application/json' \
   -d '{"chat_id":CHAT,"draft_id":99999,"rich_message":{...}}'
+
+# reactions probe pattern:
+curl -X POST "https://api.telegram.org/bot$TOKEN/setMessageReaction" \
+  -H 'content-type: application/json' \
+  -d '{"chat_id":CHAT,"message_id":MID,"reaction":[{"type":"emoji","emoji":"👀"}]}'
 ```
 
 Measure first, then implement. Record new measured facts in this file.
