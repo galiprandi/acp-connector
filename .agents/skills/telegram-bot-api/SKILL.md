@@ -55,6 +55,15 @@ spent guessing at platform behavior is wasted; the docs are precise.
     §1.1 Speed: Telegram's core design premise is fast bots. Long serialized
     processing (agent queues) is NOT a case the platform designs for — no
     official queue-UX pattern exists; we compose one from the surfaces above.
+11. **Bot API index** — https://core.telegram.org/bots/api
+    The full method/type catalog. Ephemeral Messages section, Paid Broadcasts,
+    updating-message methods family.
+12. **Formatting options** — https://core.telegram.org/bots/api/formatting.md
+    MarkdownV2/HTML entity rules incl. date-time entities and expandable
+    blockquotes. Read before hand-building any formatted output.
+13. **Bots FAQ** — https://core.telegram.org/bots/faq.md
+    The canonical rate-limit numbers (per-chat, per-group, broadcast),
+    privacy-mode rules for groups, webhook vs polling.
 
 ## The three feedback surfaces — what each is officially FOR
 
@@ -156,6 +165,54 @@ of alignment with platform semantics:
    minimal chatter) and they also consume the shared rate budget.
 3. `/queue` command for operator inspection already exists — that's the
    escape hatch, not the primary UX.
+
+## Deep-read facts (full API pass, 2026-12-13)
+
+### Rate limits — the complete official picture
+- **Per chat**: ~1 message/second sustained; short bursts tolerated, then 429
+  (FAQ). Consistent with the streaming frame guidance (~0.8-1s/frame).
+- **Per group**: max **20 messages/minute** — far stricter. Classic send/edit
+  streaming in groups must throttle hard; long agent turns in groups are the
+  stress case.
+- **Broadcast**: 30 msg/s free across all users (1000/s paid) — irrelevant for
+  single-operator bots, noted for completeness.
+
+### Ephemeral messages (Bot API 10.2+) — spec constraints
+- Non-admin bots can send ephemeral replies only within **15 seconds** of the
+  triggering action, and only to the exact client app that triggered it.
+  Chat-admin bots can send them anytime, to any non-bot member.
+- Delivery is **never guaranteed** (user offline → may be silently lost) —
+  ephemeral is best-effort UX sugar, never the only copy of anything important.
+- Editing an ephemeral requires the dedicated `editEphemeralMessageText/Media/
+  Caption/ReplyMarkup` family — regular `editMessageText` is a separate surface.
+- `BotCommand.is_ephemeral` hides the user's own command message in groups.
+- IMPLEMENTED (2026-12-13): the transport tracks ephemeral sends in a small
+  FIFO registry (`chatId:messageId` → receiver) and routes edits through
+  `editEphemeralMessageText` — verified against the spec, not yet probed in a
+  live group (needs a test group; private-chat ephemeral sends are rejected
+  with BOT_NOT_ADMIN, confirming the admin/15s-window rule empirically).
+  The 15s window remains a design constraint, not code: ephemeral is only
+  ever used for operator command output, never agent responses.
+
+### Message lifecycle
+- Updates are retained server-side max **24 hours** — a bridge down longer
+  silently loses user messages. Operational fact: restarts are safe, long
+  outages are not.
+- `deleteMessageReaction(s)` removes OTHER users' reactions (admin) — own
+  reactions are cleared with `setMessageReaction` + empty array.
+
+### Formatting — underused official entities
+- **Date-time entities**: `![text](tg://time?unix=TS&format=r)` (MarkdownV2) or
+  `<tg-time unix="TS" format="r">` (HTML) render in the USER's locale and
+  timezone — formats: `r` relative ("in 2 hours"), `w` weekday, `d/D` date,
+  `t/T` time. VERIFIED live in rich markdown (2026-12-13): accepted and
+  rendered by sendRichMessage. IMPLEMENTED for /jobs next-fire via
+  `platformTimeRenderer` — telegram only, plain fallback elsewhere.
+- `expandable_blockquote` (MarkdownV2/HTML): native collapsible quote — cheap
+  alternative to rich blocks for long auxiliary output.
+- Legacy `Markdown` parse mode has no underline/strike/spoiler/quotes — dead
+  end, never extend it.
+- tg://user?id= mention links work only inside inline links/keyboard buttons.
 
 ## How to verify new behavior
 

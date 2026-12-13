@@ -236,6 +236,26 @@ export function nextCronFire(expr: string, fromMs: number, timezone?: string): n
   return null;
 }
 
+/**
+ * Platform-specific time renderer. Receives the instant and the plain-text
+ * fallback (already computed with formatNextFire); returns what goes into
+ * the message. Telegram wires rich-markdown tg-time entities (localized in
+ * the user's own locale/timezone); other platforms keep the plain fallback.
+ */
+export type TimeRenderer = (ms: number, fallback: string) => string;
+
+/**
+ * Time renderer for platforms whose rich-markdown engine renders tg-time
+ * entities (Telegram — verified live 2026-12-13). The user sees the instant
+ * localized in their own locale/timezone; the fallback text shows wherever
+ * the entity can't render. Other platforms keep plain text — leaking raw
+ * `tg://` markdown into e.g. Discord would be worse than static times.
+ */
+export function platformTimeRenderer(platform?: string): TimeRenderer | undefined {
+  if (platform !== 'telegram') return undefined;
+  return (ms, fallback) => `![${fallback}](tg://time?unix=${Math.floor(ms / 1000)}&format=wDt)`;
+}
+
 /** Render the next-fire instant compactly: `today 22:41`, `Sat 09:00` or a date. */
 export function formatNextFire(ms: number, timezone?: string, nowMs = Date.now()): string {
   const tz = timezone ?? systemTimezone();
@@ -872,10 +892,11 @@ export class JobManager {
     const sub = parts[1]?.toLowerCase();
     const rest = parts.slice(2).join(' ').trim();
 
+    const timeRender = platformTimeRenderer(platform);
     switch (sub) {
       case undefined:
       case 'list':
-        return this._cmdList(chatId);
+        return this._cmdList(chatId, timeRender);
       case 'add':
         return this._cmdAdd(rest, chatId, platform);
       case 'run':
@@ -890,7 +911,7 @@ export class JobManager {
         // work is an accident waiting to happen.
         if (sub && !['help'].includes(sub)) {
           const resolved = this._resolveJobRef(sub);
-          if ('job' in resolved) return this._cmdDetail(resolved.job, chatId);
+          if ('job' in resolved) return this._cmdDetail(resolved.job, chatId, timeRender);
           await this.sendMessage(chatId, resolved.error);
           return true;
         }
@@ -914,9 +935,12 @@ export class JobManager {
   }
 
   /** Human schedule for a trigger: cron-to-human for simple exprs. */
-  private _scheduleLabel(job: Job): string {
-    if (job.trigger.kind === 'once')
-      return formatNextFire(Date.parse(job.trigger.at), this.timezone, this.now());
+  private _scheduleLabel(job: Job, timeRender?: TimeRenderer): string {
+    if (job.trigger.kind === 'once') {
+      const ms = Date.parse(job.trigger.at);
+      const plain = formatNextFire(ms, this.timezone, this.now());
+      return timeRender ? timeRender(ms, plain) : plain;
+    }
     if (job.trigger.kind === 'manual') return 'manual';
     return cronToHuman(job.trigger.expr) ?? `\`${job.trigger.expr}\``;
   }
@@ -927,7 +951,7 @@ export class JobManager {
    * larger falls back to the numbered text list (spec: the representation
    * depends exclusively on the number of options shown).
    */
-  renderList(): { text: string; keyboard?: Keyboard } {
+  renderList(opts?: { timeRender?: TimeRenderer }): { text: string; keyboard?: Keyboard } {
     const jobs = this.list();
     this.lastList = { jobs, at: this.now() };
     if (jobs.length === 0) {
@@ -936,7 +960,7 @@ export class JobManager {
     if (this.buttons && jobs.length <= 6) {
       const keyboard: Keyboard = jobs.map((j) => [
         {
-          text: `${j.name ?? j.id} · ${this._scheduleLabel(j)}${j.enabled ? '' : ' ⏸'}`,
+          text: `${j.name ?? j.id} · ${this._scheduleLabel(j, opts?.timeRender)}${j.enabled ? '' : ' ⏸'}`,
           callback_data: `ui:jo:${j.id}`,
         },
       ]);
@@ -946,7 +970,7 @@ export class JobManager {
       const owner = j.managed === 'agent' ? '🤖' : '👤';
       const name = j.name ?? j.id;
       const paused = j.enabled ? '' : ' ⏸';
-      return `${i + 1}. ${owner} ${name} · ${this._scheduleLabel(j)}${paused}`;
+      return `${i + 1}. ${owner} ${name} · ${this._scheduleLabel(j, opts?.timeRender)}${paused}`;
     });
     return {
       text: [
@@ -966,9 +990,13 @@ export class JobManager {
    * (two-tap delete: confirmDelete swaps in the confirm row); text mode
    * keeps the full 3-action footer instead.
    */
-  renderDetail(job: Job, confirmDelete = false): { text: string; keyboard?: Keyboard } {
+  renderDetail(
+    job: Job,
+    confirmDelete = false,
+    opts?: { timeRender?: TimeRenderer }
+  ): { text: string; keyboard?: Keyboard } {
     const ref = job.name ?? job.id;
-    const lines = [`⏰ ${ref}`, `⚙️ ${this._scheduleLabel(job)}`];
+    const lines = [`⏰ ${ref}`, `⚙️ ${this._scheduleLabel(job, opts?.timeRender)}`];
     lines.push(job.enabled ? '▶️ enabled' : '⏸️ paused');
     let nextMs: number | null = null;
     if (job.enabled) {
@@ -976,7 +1004,10 @@ export class JobManager {
       if (job.trigger.kind === 'cron')
         nextMs = nextCronFire(job.trigger.expr, this.now(), this.timezone);
     }
-    if (nextMs) lines.push(`📅 next ${formatNextFire(nextMs, this.timezone, this.now())}`);
+    if (nextMs) {
+      const plain = formatNextFire(nextMs, this.timezone, this.now());
+      lines.push(`📅 next ${opts?.timeRender ? opts.timeRender(nextMs, plain) : plain}`);
+    }
     const flat = job.prompt.replace(/\n/g, ' ');
     const trunc = flat.length > 60 ? `${flat.slice(0, 60)}…` : flat;
     lines.push(`📄 "${trunc}"`);
@@ -1010,8 +1041,8 @@ export class JobManager {
     return { text: lines.join('\n') };
   }
 
-  private async _cmdList(chatId: number | string): Promise<boolean> {
-    const r = this.renderList();
+  private async _cmdList(chatId: number | string, timeRender?: TimeRenderer): Promise<boolean> {
+    const r = this.renderList({ timeRender });
     await this.sendMessage(chatId, r.text, r.keyboard);
     return true;
   }
@@ -1144,8 +1175,12 @@ export class JobManager {
     return true;
   }
 
-  private async _cmdDetail(job: Job, chatId: number | string): Promise<boolean> {
-    const r = this.renderDetail(job);
+  private async _cmdDetail(
+    job: Job,
+    chatId: number | string,
+    timeRender?: TimeRenderer
+  ): Promise<boolean> {
+    const r = this.renderDetail(job, false, { timeRender });
     await this.sendMessage(chatId, r.text, r.keyboard);
     return true;
   }

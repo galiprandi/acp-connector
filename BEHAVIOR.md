@@ -226,6 +226,8 @@
 - rejects unauthorized chat
 - rejects voice messages
 - splits long output over 4096 chars
+- tolerates deep-link parameters in /start
+- tolerates the @botname suffix in /start
 
 ## Module: BridgeBot
 - /config <boolean> true sets a boolean option
@@ -743,6 +745,12 @@
 - renders a compact menu with drill-down callbacks when ≤ 6 jobs
 - without buttons the detail keeps the text footer and no keyboard
 
+## Module: platformTimeRenderer
+- produces a tg-time rich-markdown entity for telegram
+- renderDetail uses the injected renderer for the next-fire line
+- renderDetail without renderer keeps plain text
+- returns undefined for other platforms — no raw tg:// leakage
+
 ## Module: logger
 - child context merges and omits undefined values
 - child logger adds context after the timestamp
@@ -995,9 +1003,12 @@
 - deduplicates repeated identical error logs within the window
 - edit with rich maps to editMessageText carrying rich_message
 - edit without rich keeps the legacy text + parse_mode shape
+- edits an ephemeral message through the dedicated ephemeral surface
 - fileUrl builds the download URL from file_path
 - health recovers to ok after the error ages out
 - logs again with a suppression count after the dedup window passes
+- non-ephemeral messages keep editing through editMessageText
+- plain (non-rich) edits of ephemeral messages carry text, not rich_message
 - registers a catch boundary for handler errors
 - returns api errors as Results without retrying
 - routes callback queries through the callback handler

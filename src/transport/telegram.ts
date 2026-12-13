@@ -33,6 +33,7 @@ export interface TelegramLike {
   api: {
     sendMessage(p: Record<string, unknown>): Promise<Message>;
     editMessageText(p: Record<string, unknown>): Promise<unknown>;
+    editEphemeralMessageText(p: Record<string, unknown>): Promise<unknown>;
     setMessageReaction(p: Record<string, unknown>): Promise<unknown>;
     answerCallbackQuery(p: Record<string, unknown>): Promise<unknown>;
     sendChatAction(p: Record<string, unknown>): Promise<unknown>;
@@ -174,6 +175,14 @@ export class TelegramTransport implements PlatformTransport {
   private pollError: string | null = null;
   private fatalLane = false;
   private stopping = false;
+  /**
+   * Messages sent as ephemeral, keyed `${chatId}:${messageId}` → receiver.
+   * Ephemeral messages are a separate editing surface per the Bot API spec —
+   * they can only be edited via editEphemeralMessage* with the receiver's
+   * user id, never with editMessageText. Entries are transient by nature
+   * (ephemerals expire), so a small FIFO cap is enough.
+   */
+  private ephemeralReceivers = new Map<string, number>();
   private sleepTimer: ReturnType<typeof setTimeout> | null = null;
   private sleepResolve: (() => void) | null = null;
   private readonly now: () => number;
@@ -442,6 +451,15 @@ export class TelegramTransport implements PlatformTransport {
       this._track(e);
       return [e, null];
     }
+    if (opts?.ephemeral?.receiverUserId && msg.message_id != null) {
+      const key = `${chatId}:${msg.message_id}`;
+      // FIFO eviction — ephemeral messages are short-lived by design.
+      if (this.ephemeralReceivers.size >= 200) {
+        const oldest = this.ephemeralReceivers.keys().next().value;
+        if (oldest !== undefined) this.ephemeralReceivers.delete(oldest);
+      }
+      this.ephemeralReceivers.set(key, Number(opts.ephemeral.receiverUserId));
+    }
     return [null, { messageId: msg.message_id }];
   }
 
@@ -451,23 +469,32 @@ export class TelegramTransport implements PlatformTransport {
     text: string,
     opts?: SendOpts
   ): Promise<Result<void>> {
+    const ephemeralReceiver = this.ephemeralReceivers.get(`${chatId}:${messageId}`);
     const [e] = await withRetry(() =>
       tryC(
         () =>
-          opts?.rich
-            ? this.bot.api.editMessageText({
+          ephemeralReceiver !== undefined
+            ? this.bot.api.editEphemeralMessageText({
                 chat_id: chatId,
-                message_id: Number(messageId),
-                rich_message: { markdown: text },
+                receiver_user_id: ephemeralReceiver,
+                ephemeral_message_id: Number(messageId),
+                ...(opts?.rich ? { rich_message: { markdown: text } } : { text }),
                 ...this._markup(opts),
               })
-            : this.bot.api.editMessageText({
-                chat_id: chatId,
-                message_id: Number(messageId),
-                text,
-                ...this._parse(opts),
-                ...this._markup(opts),
-              }),
+            : opts?.rich
+              ? this.bot.api.editMessageText({
+                  chat_id: chatId,
+                  message_id: Number(messageId),
+                  rich_message: { markdown: text },
+                  ...this._markup(opts),
+                })
+              : this.bot.api.editMessageText({
+                  chat_id: chatId,
+                  message_id: Number(messageId),
+                  text,
+                  ...this._parse(opts),
+                  ...this._markup(opts),
+                }),
         mapTelegramError
       )
     );

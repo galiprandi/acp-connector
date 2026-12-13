@@ -34,6 +34,11 @@ Both Telegram and Discord support these commands. The bridge intercepts them bef
 | `/config <id> <n>` | Set an option by picking a number from its list |
 | `/config <id> <value>` | Set an option via `session/set_config_option` (value ID, or `true`/`false` for boolean options) |
 
+On Telegram, job fire times render as native **date-time entities** — each
+user sees them localized in their own locale and timezone (tap to reveal the
+exact instant), with the compact operator-timezone text as fallback where
+entities can't render. Other platforms keep the plain operator-timezone text.
+
 `/config` is the single settings surface: agents that expose session modes only via `session/set_mode` (not as a config option) get a synthetic `mode` option automatically — a real `mode` config option always wins. There are no separate `/mode` or `/model` commands.
 
 `/sessions new` and `/sessions <n|id>` are refused while the agent is busy — use `/stop` first. `/sessions` gracefully degrades with an error message if the agent doesn't support `session/list`. `/sessions rm` cannot delete the active session (use `/sessions new` first). `/config` reports "No config options reported by the agent" if the agent exposes neither `configOptions` nor modes.
@@ -84,8 +89,14 @@ Operator jobs fire verbatim with operator authority. Agent-created jobs (🤖) a
 
 | Command | Description |
 |---|---|
-| `/start` | Show welcome message with command list |
-| `/help` | Show welcome message with command list |
+| `/start` | Introductory message — what the bridge does and where to go next. Tolerates deep-link parameters (`/start <param>`) and the `@botname` suffix; unused params are logged, never forwarded to the agent |
+| `/help` | Full operator command list |
+
+Per Telegram's global-command guidance `/start` is an introduction and
+`/help` carries the command list — they are deliberately different
+surfaces. Telegram also lists `/settings` as a recommended global command:
+the bridge consciously diverges — `/config` already is the single settings
+surface, and an alias would duplicate it (documented decision, 2026-12-13).
 
 Any other message (including unknown `/commands`) is forwarded directly to the agent.
 

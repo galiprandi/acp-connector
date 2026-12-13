@@ -248,6 +248,7 @@ function fakeTelegramLike(): TelegramLike & {
     api: {
       sendMessage: vi.fn(async () => ({ message_id: 99 })),
       editMessageText: vi.fn(async () => true),
+      editEphemeralMessageText: vi.fn(async () => true),
       setMessageReaction: vi.fn(async () => true),
       answerCallbackQuery: vi.fn(async () => true),
       sendChatAction: vi.fn(async () => true),
@@ -381,6 +382,49 @@ describe('TelegramTransport', () => {
       text: 'plain',
       parse_mode: 'Markdown',
     });
+  });
+
+  it('edits an ephemeral message through the dedicated ephemeral surface', async () => {
+    const tg = fakeTelegramLike();
+    const t = new TelegramTransport(tg, 'tok');
+    // The registry is fed by ephemeral sends: send first, then edit.
+    tg.api.sendRichMessage = vi.fn(async () => ({ message_id: 42 }));
+    await t.send(123, 'pick', { rich: true, ephemeral: { receiverUserId: 777 } });
+    const [e] = await t.edit(123, 42, '**edited**', { rich: true });
+    expect(e).toBeNull();
+    expect(tg.api.editEphemeralMessageText).toHaveBeenCalledWith({
+      chat_id: 123,
+      receiver_user_id: 777,
+      ephemeral_message_id: 42,
+      rich_message: { markdown: '**edited**' },
+    });
+    expect(tg.api.editMessageText).not.toHaveBeenCalled();
+  });
+
+  it('plain (non-rich) edits of ephemeral messages carry text, not rich_message', async () => {
+    const tg = fakeTelegramLike();
+    const t = new TelegramTransport(tg, 'tok');
+    tg.api.sendMessage = vi.fn(async () => ({ message_id: 43 }));
+    await t.send(123, 'pick', { ephemeral: { receiverUserId: 777 } });
+    const [e] = await t.edit(123, 43, 'plain edit');
+    expect(e).toBeNull();
+    expect(tg.api.editEphemeralMessageText).toHaveBeenCalledWith({
+      chat_id: 123,
+      receiver_user_id: 777,
+      ephemeral_message_id: 43,
+      text: 'plain edit',
+    });
+  });
+
+  it('non-ephemeral messages keep editing through editMessageText', async () => {
+    const tg = fakeTelegramLike();
+    const t = new TelegramTransport(tg, 'tok');
+    tg.api.sendMessage = vi.fn(async () => ({ message_id: 44 }));
+    await t.send(123, 'regular');
+    const [e] = await t.edit(123, 44, 'regular edit');
+    expect(e).toBeNull();
+    expect(tg.api.editMessageText).toHaveBeenCalled();
+    expect(tg.api.editEphemeralMessageText).not.toHaveBeenCalled();
   });
 
   it('fileUrl builds the download URL from file_path', async () => {

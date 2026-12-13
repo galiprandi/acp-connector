@@ -3147,7 +3147,9 @@ describe('interactive UI (buttons)', () => {
     await bot.start();
 
     await tap('ui:jo:abc123');
-    expect(jobsStub.renderDetail).toHaveBeenCalledWith(job);
+    expect(jobsStub.renderDetail).toHaveBeenCalledWith(job, false, {
+      timeRender: expect.any(Function),
+    });
     expect(mockT.edit).toHaveBeenCalledWith(123, 42, '⏰ backup\n⚙️ manual', expect.anything());
 
     await tap('ui:jt:abc123');
@@ -3156,7 +3158,9 @@ describe('interactive UI (buttons)', () => {
     // delete is two-tap: first tap renders the confirm row, never removes
     await tap('ui:jd:abc123');
     expect(jobsStub.remove).not.toHaveBeenCalled();
-    expect(jobsStub.renderDetail).toHaveBeenCalledWith(job, true);
+    expect(jobsStub.renderDetail).toHaveBeenCalledWith(job, true, {
+      timeRender: expect.any(Function),
+    });
 
     await tap('ui:jc:abc123');
     expect(jobsStub.remove).toHaveBeenCalledWith('abc123');
@@ -3178,7 +3182,7 @@ describe('interactive UI (buttons)', () => {
     const { bot } = createBot({ jobs: jobsStub as never });
     await bot.start();
     await tap('ui:jb');
-    expect(jobsStub.renderList).toHaveBeenCalled();
+    expect(jobsStub.renderList).toHaveBeenCalledWith({ timeRender: expect.any(Function) });
     expect(mockT.edit).toHaveBeenCalledWith(
       123,
       42,

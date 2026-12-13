@@ -11,6 +11,7 @@ import {
   needsExplicitTimezone,
   nextCronFire,
   parseWhenTime,
+  platformTimeRenderer,
 } from '../src/jobs.js';
 import { StateStore } from '../src/state.js';
 
@@ -674,5 +675,40 @@ describe('jobs interactive rendering (buttons)', () => {
     const r = m.renderDetail(j);
     expect(r.keyboard).toBeUndefined();
     expect(r.text).toContain('_run:_ /jobs run backup');
+  });
+});
+
+describe('platformTimeRenderer', () => {
+  it('produces a tg-time rich-markdown entity for telegram', () => {
+    const r = platformTimeRenderer('telegram');
+    expect(r).toBeDefined();
+    const ms = Date.parse('2026-12-14T12:00:00.000Z');
+    const out = (r as NonNullable<typeof r>)(ms, 'today 09:00');
+    expect(out).toBe('![today 09:00](tg://time?unix=1797249600&format=wDt)');
+  });
+
+  it('returns undefined for other platforms — no raw tg:// leakage', () => {
+    expect(platformTimeRenderer('discord')).toBeUndefined();
+    expect(platformTimeRenderer(undefined)).toBeUndefined();
+  });
+
+  it('renderDetail uses the injected renderer for the next-fire line', () => {
+    const m = makeManager({ timezone: 'America/Argentina/Tucuman' });
+    const j = m.create({ prompt: 'p', trigger: { kind: 'cron', expr: '0 9 * * *' }, name: 'tg' });
+    const render = platformTimeRenderer('telegram');
+    const { text } = m.renderDetail(j, false, { timeRender: render });
+    expect(text).toMatch(/📅 next !\[.+09:00\]\(tg:\/\/time\?unix=\d+&format=wDt\)/);
+  });
+
+  it('renderDetail without renderer keeps plain text', () => {
+    const m = makeManager({ timezone: 'America/Argentina/Tucuman' });
+    const j = m.create({
+      prompt: 'p',
+      trigger: { kind: 'cron', expr: '0 9 * * *' },
+      name: 'plain',
+    });
+    const { text } = m.renderDetail(j);
+    expect(text).toMatch(/📅 next .+09:00/);
+    expect(text).not.toContain('tg://time');
   });
 });

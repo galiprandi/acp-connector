@@ -397,15 +397,24 @@ export class DiscordBot extends BaseBot {
     const cid = String(channelId);
     if (text === '/stop') return this._handleStopCommand(cid);
 
-    if (text !== '/start' && text !== '/help') return false;
+    const startMatch = text.match(/^\/start(?:@\w+)?(?:\s+(\S+))?$/);
+    if (startMatch) {
+      if (startMatch[1]) log.info(`deep-link /start param: ${startMatch[1].slice(0, 32)}`);
+      await this.sendMessage(
+        cid,
+        [
+          '👋 Connected.',
+          'Whatever you send — text, files or voice notes — goes straight through.',
+          '',
+          '/help for commands · /config for settings',
+        ].join('\n')
+      );
+      return true;
+    }
+    if (!/^\/help(?:@\w+)?$/.test(text)) return false;
     await this.sendMessage(
       cid,
-      [
-        '👋 acp-connector',
-        'Send any message to your agent',
-        '',
-        ...this._bridgeCommandHelpLines(),
-      ].join('\n')
+      ['👋 acp-connector', '', ...this._bridgeCommandHelpLines()].join('\n')
     );
     return true;
   }

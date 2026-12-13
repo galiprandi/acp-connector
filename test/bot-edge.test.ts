@@ -229,7 +229,26 @@ describe('BridgeBot edge cases', () => {
     await bot.enqueuePrompt('/start', 123);
     expect(mockT.send).toHaveBeenCalled();
     const lastCall = mockT.send.mock.calls[mockT.send.mock.calls.length - 1];
-    expect(lastCall[1]).toContain('acp-connector');
+    expect(lastCall[1]).toContain('Connected');
+    expect(lastCall[1]).not.toContain('/stop');
+  });
+
+  it('tolerates deep-link parameters in /start', async () => {
+    const { bot } = createBot();
+    await bot.start();
+    await bot.enqueuePrompt('/start ref_abc123', 123);
+    expect(mockT.send).toHaveBeenCalled();
+    const lastCall = mockT.send.mock.calls[mockT.send.mock.calls.length - 1];
+    expect(lastCall[1]).toContain('Connected');
+  });
+
+  it('tolerates the @botname suffix in /start', async () => {
+    const { bot } = createBot();
+    await bot.start();
+    await bot.enqueuePrompt('/start@some_bot', 123);
+    expect(mockT.send).toHaveBeenCalled();
+    const lastCall = mockT.send.mock.calls[mockT.send.mock.calls.length - 1];
+    expect(lastCall[1]).toContain('Connected');
   });
 
   it('handles /help from enqueuePrompt (HTTP path)', async () => {

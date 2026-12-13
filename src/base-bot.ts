@@ -9,7 +9,7 @@ import { type AcpClient, BRIDGE_VERSION } from './acp-client.js';
 import type { AliasDirectory } from './aliases.js';
 import type { PlatformBot, PromptSource } from './bot.js';
 import { identityPrefix, type SenderInfo } from './identity.js';
-import { type JobManager, systemTimezone, tzOffsetMs } from './jobs.js';
+import { type JobManager, platformTimeRenderer, systemTimezone, tzOffsetMs } from './jobs.js';
 import { log } from './logger.js';
 import type { MediaHandler } from './media.js';
 import type { InboundCallback, Keyboard, TransportHealth } from './transport/types.js';
@@ -1289,7 +1289,7 @@ export abstract class BaseBot implements PlatformBot {
       return;
     }
     if (ns === 'jb') {
-      const r = jobs.renderList();
+      const r = jobs.renderList({ timeRender: platformTimeRenderer(this.platformName) });
       await this._editButtons(chatId, messageId, r.text, r.keyboard);
       return;
     }
@@ -1299,25 +1299,33 @@ export abstract class BaseBot implements PlatformBot {
       return;
     }
     if (ns === 'jo') {
-      const r = jobs.renderDetail(job);
+      const r = jobs.renderDetail(job, false, {
+        timeRender: platformTimeRenderer(this.platformName),
+      });
       await this._editButtons(chatId, messageId, r.text, r.keyboard);
       return;
     }
     if (ns === 'jr') {
       jobs.run(job.id);
       await this._answerCallback(callbackId, `⚡ ${job.name ?? job.id} · running`);
-      const r = jobs.renderDetail(job);
+      const r = jobs.renderDetail(job, false, {
+        timeRender: platformTimeRenderer(this.platformName),
+      });
       await this._editButtons(chatId, messageId, r.text, r.keyboard);
       return;
     }
     if (ns === 'jt') {
       jobs.toggle(job.id);
-      const r = jobs.renderDetail(job);
+      const r = jobs.renderDetail(job, false, {
+        timeRender: platformTimeRenderer(this.platformName),
+      });
       await this._editButtons(chatId, messageId, r.text, r.keyboard);
       return;
     }
     if (ns === 'jd') {
-      const r = jobs.renderDetail(job, true);
+      const r = jobs.renderDetail(job, true, {
+        timeRender: platformTimeRenderer(this.platformName),
+      });
       await this._editButtons(chatId, messageId, r.text, r.keyboard);
       return;
     }
