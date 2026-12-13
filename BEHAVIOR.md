@@ -1049,3 +1049,7 @@
 ## Module: e2e: outbound event webhooks
 - delivers lifecycle + prompt events with signature and routing context
 - emits bridge.stopping on shutdown
+
+## Module: telegram contract (live API)
+- sends a rich draft exactly as the connector composes it
+- sends the empty turn-start draft

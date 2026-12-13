@@ -5,6 +5,16 @@ All notable changes to acp-connector will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.31.2] - 2026-12-13
+
+### Fixed
+- **The cut-and-repeat streaming bug: rich drafts no longer die mass-degraded** — Telegram rejects a rich draft whose `blocks` key is present but empty (`400 RICH_MESSAGE_EMPTY`), even when the markdown body has real text; the key must be absent, not empty. Configs with `showThoughts`/`showTools`/`showPlan` off produced exactly that payload on every content flush, so the very first frame of essentially every turn degraded the draft to classic streaming: the native bubble froze mid-turn (the "cut") and classic streaming restarted the full text from scratch in a new message (the "repeat"). One production fleet logged 327 degradations in two days. Whitespace-only markdown is now treated as absent too — also rejected by the API. Payload contract verified empirically against the live Bot API
+- **Typing and draft frames no longer starve each other** — the per-chat rate budget (20 calls/5s, 40 calls/30s) is shared between draft updates and `sendChatAction` per the official MTProto docs, and unconditional typing + re-arms pushed active turns to ~85 calls/30s, making ALL feedback inconsistent under flood-waits. Typing now owns the pre-draft gap and silent tool stretches but yields while draft frames flowed in the last 3 seconds — during active streaming the bubble is the feedback, per platform design
+- **Rate-limited draft frames are dropped, not retried** — retrying a 429'd frame deepens the flood and steals budget from future frames; the next frame supersedes anyway. Transport errors now classify transient (network/rate_limited — drop the frame, keep the draft alive) vs permanent (api/fatal — degrade), and the heartbeat interval tightened 20s → 15s for margin against the 30s draft expiry
+
+### Added
+- **Reaction lifecycle for queued and transcribing states** — a message arriving while the bot is busy gets 👀 (received, waiting its turn), voice notes get ✍ while transcribing, and the reaction clears exactly when processing starts, where draft+typing take over with live feedback. Both emoji are inside Telegram's closed reaction set — verified live that ⏳/✅/❌ and most status-style emoji are rejected with `REACTION_INVALID` despite community frameworks documenting them. Discord keeps ⏳ (free-form reactions)
+
 ## [0.31.1] - 2026-12-12
 
 ### Fixed
