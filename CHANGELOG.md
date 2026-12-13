@@ -5,6 +5,18 @@ All notable changes to acp-connector will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.32.0] - 2026-12-13
+
+### Added
+- **Native localized time rendering in `/jobs`** — fire times now render as Telegram date-time entities (`tg://time`), displayed in each user's own locale and timezone instead of a fixed operator-configured zone. Verified live against the Bot API in rich-markdown payloads before shipping; other platforms keep plain text — no `tg://` URIs leak outside Telegram
+- **Operator commands are ephemeral in groups** — all eight commands register with `is_ephemeral` (verified accepted and persisted by the live API): the user's own command message is invisible to other group members and bots, so neither side of an operator interaction clutters or exposes the group. No effect in private chats
+
+### Fixed
+- **Ephemeral messages can actually be edited now** — Telegram routes ephemeral edits through a separate method family (`editEphemeralMessageText` with `receiver_user_id` + `ephemeral_message_id`); plain `editMessageText` cannot touch them, which silently broke the interactive `/config` and `/jobs` drill-downs in groups. The transport now tracks ephemeral sends (FIFO, cap 200) and routes their edits correctly. Verified empirically that direct ephemerals in private chats are rejected with `BOT_NOT_ADMIN` per spec — real group behavior validation documented as pending in the telegram-bot-api skill
+
+### Changed
+- **`/start` redesigned as an actual introduction** — per Telegram's global-command guidance, `/start` is a three-line neutral intro (the connector assumes nothing about what's behind it) and `/help` carries the full command list. Deep-link parameters (`/start ref_x`, `@botname` suffixes) are tolerated and logged, never forwarded to the agent. The `/settings` divergence is documented as a conscious decision — `/config` is the settings surface
+
 ## [0.31.2] - 2026-12-13
 
 ### Fixed
