@@ -181,7 +181,7 @@ export interface PlatformTransport {
     opts?: { caption?: string; isImage?: boolean }
   ): Promise<Result<void>>;
   registerCommands?(
-    commands: Array<{ command: string; description: string }>
+    commands: Array<{ command: string; description: string; is_ephemeral?: boolean }>
   ): Promise<Result<void>>;
   /** Delete a message — used to remove the working-draft when a turn ends without content. */
   deleteMessage?(chatId: ChatId, messageId: ChatId): Promise<Result<void>>;

@@ -679,7 +679,7 @@ export class TelegramTransport implements PlatformTransport {
   }
 
   async registerCommands(
-    commands: Array<{ command: string; description: string }>
+    commands: Array<{ command: string; description: string; is_ephemeral?: boolean }>
   ): Promise<Result<void>> {
     const [e] = await tryC(() => this.bot.api.setMyCommands({ commands }), mapTelegramError);
     if (e) {

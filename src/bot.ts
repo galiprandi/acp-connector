@@ -234,15 +234,20 @@ export class BridgeBot extends BaseBot {
     });
     // Register the command menu — typing "/" in Telegram shows these
     // with descriptions instead of making users memorize the grammar.
+    // All operator commands are ephemeral (verified accepted by the API
+    // 2026-12-13): in groups the user's own command message stays invisible
+    // to other members and bots — administration is the operator's business,
+    // not the group's. No effect in private chats.
+    const ephemeral = { is_ephemeral: true };
     const [e] = (await this.transport.registerCommands?.([
-      { command: 'stop', description: 'Cancel the current task' },
-      { command: 'sessions', description: 'List, create and switch sessions' },
-      { command: 'config', description: 'View and change session settings' },
-      { command: 'queue', description: 'View and clear pending prompts' },
-      { command: 'jobs', description: 'Manage scheduled jobs' },
-      { command: 'time', description: 'Show clocks in every timezone' },
-      { command: 'status', description: 'Agent state and uptime' },
-      { command: 'help', description: 'List all commands' },
+      { command: 'stop', description: 'Cancel the current task', ...ephemeral },
+      { command: 'sessions', description: 'List, create and switch sessions', ...ephemeral },
+      { command: 'config', description: 'View and change session settings', ...ephemeral },
+      { command: 'queue', description: 'View and clear pending prompts', ...ephemeral },
+      { command: 'jobs', description: 'Manage scheduled jobs', ...ephemeral },
+      { command: 'time', description: 'Show clocks in every timezone', ...ephemeral },
+      { command: 'status', description: 'Agent state and uptime', ...ephemeral },
+      { command: 'help', description: 'List all commands', ...ephemeral },
     ])) ?? [null, undefined];
     if (e) log.warn(`setMyCommands failed: ${e.message}`);
     if (this.privateTopics && this.transport.updateSettings) {

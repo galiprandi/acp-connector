@@ -169,6 +169,17 @@ describe('BridgeBot', () => {
     expect(mockT.handlers?.onCallback).toBeTypeOf('function');
   });
 
+  it('registers all operator commands as ephemeral', async () => {
+    const { bot } = createBot();
+    await bot.start();
+    expect(mockT.registerCommands).toHaveBeenCalled();
+    const [commands] = mockT.registerCommands.mock.calls[0];
+    expect(commands.length).toBeGreaterThan(0);
+    for (const cmd of commands) {
+      expect(cmd.is_ephemeral).toBe(true);
+    }
+  });
+
   it('rejects unauthorized chat ID', async () => {
     const { bot } = createBot({ allowedChatIds: [123] });
     await bot.start();

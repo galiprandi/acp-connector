@@ -92,6 +92,11 @@ Operator jobs fire verbatim with operator authority. Agent-created jobs (🤖) a
 | `/start` | Introductory message — what the bridge does and where to go next. Tolerates deep-link parameters (`/start <param>`) and the `@botname` suffix; unused params are logged, never forwarded to the agent |
 | `/help` | Full operator command list |
 
+All operator commands are registered as **ephemeral** (`is_ephemeral`) — in
+groups, the user's own command message is invisible to other members and
+other bots. Combined with ephemeral output, neither side of an operator
+interaction clutters the group. No effect in private chats.
+
 Per Telegram's global-command guidance `/start` is an introduction and
 `/help` carries the command list — they are deliberately different
 surfaces. Telegram also lists `/settings` as a recommended global command:

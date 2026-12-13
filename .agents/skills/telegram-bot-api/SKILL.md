@@ -186,6 +186,9 @@ of alignment with platform semantics:
 - Editing an ephemeral requires the dedicated `editEphemeralMessageText/Media/
   Caption/ReplyMarkup` family — regular `editMessageText` is a separate surface.
 - `BotCommand.is_ephemeral` hides the user's own command message in groups.
+  VERIFIED live (2026-12-13): accepted and persisted by setMyCommands.
+  IMPLEMENTED: all 8 operator commands register ephemeral — no effect in
+  private chats, invisible administration in groups.
 - IMPLEMENTED (2026-12-13): the transport tracks ephemeral sends in a small
   FIFO registry (`chatId:messageId` → receiver) and routes edits through
   `editEphemeralMessageText` — verified against the spec, not yet probed in a

@@ -305,6 +305,7 @@
 - queues and forwards text to ACP
 - reconnect button triggers acp.restart and confirms
 - reconnect failure edits the message with the error
+- registers all operator commands as ephemeral
 - registers chat aliases from inbound messages
 - rejects non-text messages
 - rejects permission callbacks from a stale message
