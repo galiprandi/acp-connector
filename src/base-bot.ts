@@ -349,7 +349,7 @@ export abstract class BaseBot implements PlatformBot {
 
   /**
    * True when the platform renders inline keyboards — drives the ≤ 6
-   * interactive representation rule across /config and /jobs. Platforms
+   * interactive representation rule across /settings and /jobs. Platforms
    * override; the base default is the text fallback.
    */
   protected _supportsButtons(): boolean {
@@ -512,9 +512,9 @@ export abstract class BaseBot implements PlatformBot {
   /**
    * Handle bridge commands. Noun-first grammar:
    *   /sessions [new|<n>|<id>|rm <ref>]  — session lifecycle
-   *   /config [<id> [n|value]]           — session settings (absorbs /mode, /model)
+   *   /settings [<id> [n|value]]         — session settings (absorbs /mode, /model)
    *   /queue [rm <n>|clear]              — pending prompt queue
-   *   /time                              — host/config/UTC clocks
+   *   /time                              — host/settings/UTC clocks
    *   /status                            — agent state summary
    * Returns true if the command was handled, false otherwise.
    */
@@ -530,7 +530,7 @@ export abstract class BaseBot implements PlatformBot {
     switch (cmd) {
       case 'sessions':
         return this._handleSessionsCommand(channelId, arg);
-      case 'config':
+      case 'settings':
         return this._handleConfigCommand(channelId, parts.slice(1));
       case 'queue':
         return this._handleQueueCommand(channelId, arg);
@@ -960,7 +960,7 @@ export abstract class BaseBot implements PlatformBot {
   }
 
   /**
-   * Session modes surfaced as a synthetic config option so /config is the
+   * Session modes surfaced as a synthetic config option so /settings is the
    * single settings surface — agents that expose `mode` via
    * session/set_mode (not configOptions) still get a numbered picker.
    * Returns null when modes exist but a real `mode` configOption already
@@ -984,13 +984,13 @@ export abstract class BaseBot implements PlatformBot {
   }
 
   /**
-   * Handle the /config command: generic session config options per ACP
-   * `session/set_config_option`. `/config mode` falls back to session
+   * Handle the /settings command: generic session config options per ACP
+   * `session/set_config_option`. `/settings mode` falls back to session
    * modes (set_mode) when the agent doesn't expose mode as a config
-   * option — /model is just /config model.
-   *   /config                — list all options with current values
-   *   /config <id>           — list the option's selectable values
-   *   /config <id> <value>   — set the option value (number picks from list)
+   * option — /model is just /settings model.
+   *   /settings                — list all options with current values
+   *   /settings <id>           — list the option's selectable values
+   *   /settings <id> <value>   — set the option value (number picks from list)
    */
   private async _handleConfigCommand(channelId: string | number, args: string[]): Promise<boolean> {
     const realOptions = this.acp.configOptions ?? [];
@@ -1012,7 +1012,7 @@ export abstract class BaseBot implements PlatformBot {
 
     const option = options.find((o) => o.id === configId);
     if (!option) {
-      await this.sendMessage(channelId, errorLine(`Unknown option "${configId}"`, 'try /config'));
+      await this.sendMessage(channelId, errorLine(`Unknown option "${configId}"`, 'try /settings'));
       return true;
     }
 
@@ -1086,7 +1086,7 @@ export abstract class BaseBot implements PlatformBot {
     return true;
   }
 
-  /** Cached picker lists per option id — `/config <id> <n>` resolves against them. */
+  /** Cached picker lists per option id — `/settings <id> <n>` resolves against them. */
   private lastConfigList = new Map<string, { rows: PickerRow[]; at: number }>();
   private static readonly CONFIG_LIST_TTL_MS = 10 * 60 * 1000;
 
@@ -1094,9 +1094,9 @@ export abstract class BaseBot implements PlatformBot {
     this.lastConfigList.set(id, { rows, at: Date.now() });
   }
 
-  /** `/config <id>` in footer-ready form, backticked when it has underscores. */
+  /** `/settings <id>` in footer-ready form, backticked when it has underscores. */
   private _configCmd(id: string): string {
-    return `/config ${id.includes('_') ? `\`${id}\`` : id}`;
+    return `/settings ${id.includes('_') ? `\`${id}\`` : id}`;
   }
 
   /**
@@ -1124,8 +1124,8 @@ export abstract class BaseBot implements PlatformBot {
         '',
         ...lines,
         '',
-        footerLine('values', '/config model'),
-        footerLine('set', '/config model 2'),
+        footerLine('values', '/settings model'),
+        footerLine('set', '/settings model 2'),
       ].join('\n'),
     };
   }
@@ -1225,7 +1225,7 @@ export abstract class BaseBot implements PlatformBot {
 
     const option = options.find((o) => o.id === a1);
     if (!option) {
-      await this._answerCallback(callbackId, '⌛ Stale menu · run /config again');
+      await this._answerCallback(callbackId, '⌛ Stale menu · run /settings again');
       return;
     }
     const icon = optionIcon(option.id, (option as { category?: string }).category);
@@ -1419,7 +1419,7 @@ export abstract class BaseBot implements PlatformBot {
     return [
       '⏹ /stop · cancel current task',
       '💬 /sessions · list, new, switch, delete',
-      '⚙️ /config · model, mode, thinking',
+      '⚙️ /settings · model, mode, thinking',
       '📥 /queue · pending prompts',
       '⏰ /jobs · scheduled prompts',
       '🕐 /time · clocks',

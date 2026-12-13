@@ -96,10 +96,10 @@ describe.skipIf(!RUN)('e2e agent matrix', () => {
         expect(c.rt.acp.sessionId).not.toBe(before);
       }, 120_000);
 
-      it('/config lists options and /config <id> shows detail', async (ctx) => {
+      it('/settings lists options and /settings <id> shows detail', async (ctx) => {
         const c = cell(spec.id);
         if (!c.rt) return ctx.skip();
-        const list = await c.rt.bot.cmd('/config');
+        const list = await c.rt.bot.cmd('/settings');
         const text = list.map((m) => m.text ?? '').join('\n');
         if (c.rt.configOptionIds.length === 0) {
           expect(text).toContain('No config options');
@@ -109,15 +109,15 @@ describe.skipIf(!RUN)('e2e agent matrix', () => {
         for (const id of c.rt.configOptionIds) {
           expect(text).toContain(`\`${id}\``);
         }
-        const detail = await c.rt.bot.cmd(`/config ${c.rt.configOptionIds[0]}`);
+        const detail = await c.rt.bot.cmd(`/settings ${c.rt.configOptionIds[0]}`);
         const detailText = detail.map((m) => m.text ?? '').join('\n');
         expect(detailText.length).toBeGreaterThan(0);
       }, 60_000);
 
-      it('/config mode resolves per capability profile', async (ctx) => {
+      it('/settings mode resolves per capability profile', async (ctx) => {
         const c = cell(spec.id);
         if (!c.rt) return ctx.skip();
-        const out = await c.rt.bot.cmd('/config mode');
+        const out = await c.rt.bot.cmd('/settings mode');
         const text = out.map((m) => m.text ?? '').join('\n');
         if (c.rt.modeOptionKind === 'none') {
           expect(text).toContain('Unknown option');
@@ -206,7 +206,7 @@ describe.skipIf(!RUN)('e2e agent matrix', () => {
         const out = await c.rt.bot.cmd('/help');
         const text = out.map((m) => m.text ?? '').join('\n');
         expect(text).toContain('acp-connector');
-        for (const cmd of ['/sessions', '/config', '/queue', '/jobs', '/time', '/status']) {
+        for (const cmd of ['/sessions', '/settings', '/queue', '/jobs', '/time', '/status']) {
           expect(text).toContain(cmd);
         }
         // /help only lists bridge commands — removed bridge commands and

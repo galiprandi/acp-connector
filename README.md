@@ -75,7 +75,7 @@ Control everything from the chat itself — no need to SSH into the host:
 | `/queue` | List pending prompts (`/queue rm <n>`, `/queue clear`) |
 | `/status` | Bridge/agent/session/queue/jobs status summary |
 | `/sessions` | List/switch/delete agent sessions (`new`, `<n\|id>`, `rm`) |
-| `/config` | List/set agent config options (model, mode, thought level) |
+| `/settings` | List/set agent config options (model, mode, thought level) |
 | `/jobs` | List/add/run/toggle/remove scheduled and manual jobs |
 | `/time` | Show host zone, configured `timezone`, and UTC |
 | `/a2a` | A2A network status, pairing and peer management |
@@ -86,7 +86,7 @@ Anything else — including unknown `/commands` — goes straight to the agent. 
 ## 📚 Documentation
 
 - [Configuration reference](docs/configuration.md) — every `acp-connector.jsonc` field, HTTP API, media, voice transcription, MCP servers, jobs model, security knobs and deprecated fields.
-- [Chat commands](docs/commands.md) — full `/sessions`, `/config`, `/queue`, `/jobs`, `/time`, `/status`, `/stop`, `/help` syntax, `<when>` forms and timezone rules.
+- [Chat commands](docs/commands.md) — full `/sessions`, `/settings`, `/queue`, `/jobs`, `/time`, `/status`, `/stop`, `/help` syntax, `<when>` forms and timezone rules.
 - [Architecture](docs/architecture.md) — data flow, serialized queue, native streaming drafts, permissions, session persistence, `state.json` migration.
 - [acp-tools MCP](docs/acp-tools.md) — `send_file`, `list_aliases`, `jobs` agent tools, sender-identity prefixes and chat aliases.
 - [A2A agent network](docs/a2a.md) — peer discovery, double opt-in pairing, HMAC peer auth, registry role, headless mode.

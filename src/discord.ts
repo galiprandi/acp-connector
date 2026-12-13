@@ -406,7 +406,7 @@ export class DiscordBot extends BaseBot {
           '👋 Connected.',
           'Whatever you send — text, files or voice notes — goes straight through.',
           '',
-          '/help for commands · /config for settings',
+          '/help for commands · /settings to configure',
         ].join('\n')
       );
       return true;

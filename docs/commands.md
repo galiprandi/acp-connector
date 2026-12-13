@@ -29,19 +29,19 @@ Both Telegram and Discord support these commands. The bridge intercepts them bef
 
 | Command | Description |
 |---|---|
-| `/config` | List session config options reported by the agent (model, mode, thought level, etc.) |
-| `/config <id>` | Show the selectable values for an option, numbered |
-| `/config <id> <n>` | Set an option by picking a number from its list |
-| `/config <id> <value>` | Set an option via `session/set_config_option` (value ID, or `true`/`false` for boolean options) |
+| `/settings` | List session config options reported by the agent (model, mode, thought level, etc.) |
+| `/settings <id>` | Show the selectable values for an option, numbered |
+| `/settings <id> <n>` | Set an option by picking a number from its list |
+| `/settings <id> <value>` | Set an option via `session/set_config_option` (value ID, or `true`/`false` for boolean options) |
 
 On Telegram, job fire times render as native **date-time entities** — each
 user sees them localized in their own locale and timezone (tap to reveal the
 exact instant), with the compact operator-timezone text as fallback where
 entities can't render. Other platforms keep the plain operator-timezone text.
 
-`/config` is the single settings surface: agents that expose session modes only via `session/set_mode` (not as a config option) get a synthetic `mode` option automatically — a real `mode` config option always wins. There are no separate `/mode` or `/model` commands.
+`/settings` is the single settings surface: agents that expose session modes only via `session/set_mode` (not as a config option) get a synthetic `mode` option automatically — a real `mode` config option always wins. There are no separate `/mode` or `/model` commands.
 
-`/sessions new` and `/sessions <n|id>` are refused while the agent is busy — use `/stop` first. `/sessions` gracefully degrades with an error message if the agent doesn't support `session/list`. `/sessions rm` cannot delete the active session (use `/sessions new` first). `/config` reports "No config options reported by the agent" if the agent exposes neither `configOptions` nor modes.
+`/sessions new` and `/sessions <n|id>` are refused while the agent is busy — use `/stop` first. `/sessions` gracefully degrades with an error message if the agent doesn't support `session/list`. `/sessions rm` cannot delete the active session (use `/sessions new` first). `/settings` reports "No config options reported by the agent" if the agent exposes neither `configOptions` nor modes.
 
 `/help` lists only the built-in bridge commands. Slash commands the agent advertises via `available_commands_update` are not shown in `/help`, but typing an agent command still forwards it to the agent as a prompt.
 
@@ -97,11 +97,11 @@ groups, the user's own command message is invisible to other members and
 other bots. Combined with ephemeral output, neither side of an operator
 interaction clutters the group. No effect in private chats.
 
-Per Telegram's global-command guidance `/start` is an introduction and
-`/help` carries the command list — they are deliberately different
-surfaces. Telegram also lists `/settings` as a recommended global command:
-the bridge consciously diverges — `/config` already is the single settings
-surface, and an alias would duplicate it (documented decision, 2026-12-13).
+Per Telegram's global-command guidance `/start` is an introduction,
+`/help` carries the command list and `/settings` is the configuration
+surface — all three global commands are supported as recommended.
+`/settings` is the single settings surface; there is no `/config`
+command (renamed in v0.32.x, no alias kept).
 
 Any other message (including unknown `/commands`) is forwarded directly to the agent.
 

@@ -242,7 +242,7 @@ export class BridgeBot extends BaseBot {
     const [e] = (await this.transport.registerCommands?.([
       { command: 'stop', description: 'Cancel the current task', ...ephemeral },
       { command: 'sessions', description: 'List, create and switch sessions', ...ephemeral },
-      { command: 'config', description: 'View and change session settings', ...ephemeral },
+      { command: 'settings', description: 'View and change session settings', ...ephemeral },
       { command: 'queue', description: 'View and clear pending prompts', ...ephemeral },
       { command: 'jobs', description: 'Manage scheduled jobs', ...ephemeral },
       { command: 'time', description: 'Show clocks in every timezone', ...ephemeral },
@@ -559,7 +559,7 @@ export class BridgeBot extends BaseBot {
           '👋 Connected.',
           'Whatever you send — text, files or voice notes — goes straight through.',
           '',
-          '/help for commands · /config for settings',
+          '/help for commands · /settings to configure',
         ].join('\n')
       );
       return true;
@@ -825,7 +825,7 @@ export class BridgeBot extends BaseBot {
     replyToId?: number | string
   ): Promise<{ messageId?: number | string }> {
     // Operator command output in groups goes ephemeral to the invoker —
-    // status/config/session listings are their business, not the group's.
+    // status/settings/session listings are their business, not the group's.
     const type = this.chatTypeByChat.get(Number(chatId));
     const invoker = this.lastUserByChat.get(Number(chatId));
     const ephemeralUser =

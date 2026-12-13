@@ -6,7 +6,7 @@ Los `[ ]` representan botones inline. Borrar este archivo después de la revisi�
 
 ---
 
-## 1. `/config` · menú principal
+## 1. `/settings` · menú principal
 
 ### Interactivo (Telegram/Discord)
 
@@ -26,8 +26,8 @@ Los `[ ]` representan botones inline. Borrar este archivo después de la revisi�
 > 💭 `thought_level` · Medium
 > ⚡ `speed` · Standard
 >
-> _values:_ /config model
-> _set:_ /config model 2
+> _values:_ /settings model
+> _set:_ /settings model 2
 
 ### Agente sin configOptions (dsh no tiene modes, algún agente pelado)
 
@@ -35,7 +35,7 @@ Los `[ ]` representan botones inline. Borrar este archivo después de la revisi�
 
 ---
 
-## 2. `/config model` · picker grande (122 opciones)
+## 2. `/settings model` · picker grande (122 opciones)
 
 La representación depende exclusivamente de la cantidad de opciones a
 mostrar: > 6 texto, ≤ 6 botones. Sin filtro son 122 · texto. Un filtro que
@@ -59,10 +59,10 @@ deja ≤ 6 resultados · botones.
 > 12. Kimi K3.1 Pro
 > … (rows 13-122, full names, second message)
 >
-> _filter:_ /config model gpt
-> _set:_ /config model 2
+> _filter:_ /settings model gpt
+> _set:_ /settings model 2
 
-### Con filtro `/config model swe`
+### Con filtro `/settings model swe`
 
 > 🧠 Models "swe" (29)
 >
@@ -75,14 +75,14 @@ deja ≤ 6 resultados · botones.
 > 7. Fusion (Claude Opus 5.5 Medium + SWE-2.1 Medium)
 > … (all 29 rows)
 >
-> _filter:_ /config model gpt
-> _set:_ /config model 2
+> _filter:_ /settings model gpt
+> _set:_ /settings model 2
 
-### Semántica del filtro (general de `/config <id> <valor>`)
+### Semántica del filtro (general de `/settings <id> <valor>`)
 
-- `/config model muse` · 1 solo match (Muse Wonder) · **se aplica directo**
-- `/config model kimi` · varios matches · lista resultados (botones si ≤ 6, texto si > 6)
-- `/config model 4` · N siempre aplica contra la última lista mostrada
+- `/settings model muse` · 1 solo match (Muse Wonder) · **se aplica directo**
+- `/settings model kimi` · varios matches · lista resultados (botones si ≤ 6, texto si > 6)
+- `/settings model 4` · N siempre aplica contra la última lista mostrada
 - TAP en botón siempre aplica
 
 Ejemplo de filtro con 1 match:
@@ -99,15 +99,15 @@ Ejemplo de filtro con ≤ 6 matches · botones:
 > `[ SWE-1.7 ]`
 > `[ SWE-1.6 ]`
 
-### Filtro sin resultados `/config model xyzzy`
+### Filtro sin resultados `/settings model xyzzy`
 
 > ❌ No match "xyzzy" · 122 options, try another filter
 
-### Número fuera de rango `/config model 7` (con 5 en lista)
+### Número fuera de rango `/settings model 7` (con 5 en lista)
 
 > ❌ No option #7 · 5 in the last list
 
-### Set exitoso `/config model 2` o `/config model claude-opus-5-5-medium`
+### Set exitoso `/settings model 2` o `/settings model claude-opus-5-5-medium`
 
 > 🧠 model → Claude Opus 5.5
 
@@ -117,7 +117,7 @@ Ejemplo de filtro con ≤ 6 matches · botones:
 
 ---
 
-## 3. `/config thought_level` · picker chico (5 opciones)
+## 3. `/settings thought_level` · picker chico (5 opciones)
 
 ### Interactivo
 
@@ -143,11 +143,11 @@ Al tocar, el mensaje se edita a:
 > 4. XHigh
 > 5. Max
 >
-> _set:_ /config `thought_level` 3
+> _set:_ /settings `thought_level` 3
 
 ---
 
-## 4. `/config mode` · picker chico (5 opciones)
+## 4. `/settings mode` · picker chico (5 opciones)
 
 ### Interactivo
 
@@ -169,11 +169,11 @@ Al tocar, el mensaje se edita a:
 > 4. Plan
 > 5. Bypass Permissions
 >
-> _set:_ /config mode 4
+> _set:_ /settings mode 4
 
 ---
 
-## 5. `/config speed` · picker mínimo (2 opciones)
+## 5. `/settings speed` · picker mínimo (2 opciones)
 
 ### Interactivo
 
@@ -189,7 +189,7 @@ Al tocar, el mensaje se edita a:
 > 1. Standard ✓
 > 2. Ultrafast
 >
-> _set:_ /config speed 2
+> _set:_ /settings speed 2
 
 ---
 
@@ -466,7 +466,7 @@ mientras el agente cancela. La resolución sí es mensaje:
 >
 > ⏹ /stop · cancel current task
 > 💬 /sessions · list, new, switch, delete
-> ⚙️ /config · model, mode, thinking
+> ⚙️ /settings · model, mode, thinking
 > 📥 /queue · pending prompts
 > ⏰ /jobs · scheduled prompts
 > 🕐 /time · clocks

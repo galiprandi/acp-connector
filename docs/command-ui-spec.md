@@ -46,7 +46,7 @@ feedback. Nothing here is implemented yet.
 |---|---|
 | ⏹ | task control (`/stop`) |
 | 💬 | sessions |
-| ⚙️ | config (the `/config` list itself) |
+| ⚙️ | config (the `/settings` list itself) |
 | 📥 | queue |
 | ⏰ | jobs |
 | 🕐 | time |
@@ -54,7 +54,7 @@ feedback. Nothing here is implemented yet.
 | 🌐 | a2a network |
 | 👋 | meta (`/help`, `/start`) |
 
-### Semantic option icons (consistent in /config, pickers and /status)
+### Semantic option icons (consistent in /settings, pickers and /status)
 
 | Icon | Concept |
 |---|---|
@@ -122,7 +122,7 @@ _footer: action_                  plain command, only when non-obvious
 `_label:_ command` · italic label, plain command, one action per line
 (operator decision: multi-line footers read better on mobile than packed
 single lines). Identifiers with underscores always in backticks, never
-inside italics: `_set:_ /config `thought_level` 3`
+inside italics: `_set:_ /settings `thought_level` 3`
 
 ## 4. Confirmations and errors
 
@@ -148,17 +148,17 @@ number.
 
 **Filtering is bridge-local** (implementation item, does not exist today):
 the connector already holds the full `configOptions` list in memory.
-`/config <id> <text>` matches substring case-insensitive against `name`
+`/settings <id> <text>` matches substring case-insensitive against `name`
 and `value`. Semantics (operator decision):
 
 - **exactly 1 match · applies directly** (sets the value, no listing)
 - **multiple matches · lists results** (buttons if ≤ 6, text if > 6 · the
   count of what is being shown decides, not the option's total size)
-- **`/config <id> <n>` always applies** against the last shown list
+- **`/settings <id> <n>` always applies** against the last shown list
 - **tap always applies**
 - Exact `value` always sets directly. No agent or protocol support needed.
 
-`/config <id>` with no args is not a special view · it is the unfiltered
+`/settings <id>` with no args is not a special view · it is the unfiltered
 list, same format as a filtered one.
 
 ## 6. The interactive layer (validated in the live client)
@@ -173,7 +173,7 @@ Buttons are a progressive enhancement, never the only path:
   too much, two columns truncate long names illegibly (both validated with
   live demos). The numbered text list + filtering is the whole UX.
 - **The count of what is being shown decides, not the option's total.**
-  `/config model` is text (122 rows), but `/config model swe-` with 5
+  `/settings model` is text (122 rows), but `/settings model swe-` with 5
   matches renders as buttons. The rule is uniform across the whole UI
   (operator decision).
 - Numbered text always coexists as fallback: platforms without components
@@ -181,9 +181,9 @@ Buttons are a progressive enhancement, never the only path:
 
 ### Drill-down navigation
 
-Menus nest, validated with `/config` and applied to `/jobs`:
+Menus nest, validated with `/settings` and applied to `/jobs`:
 
-1. `/config` renders the menu itself as buttons · one per option, label
+1. `/settings` renders the menu itself as buttons · one per option, label
    carries semantic icon + name + current value: `🧠 Model · SWE-2.1`.
    The label already tells the state without entering.
 2. Tapping an option drills into its picker: buttons if ≤ 6 values
@@ -193,7 +193,7 @@ Menus nest, validated with `/config` and applied to `/jobs`:
 
 ## 7. Commands, rendered
 
-### `/config` (interactive menu)
+### `/settings` (interactive menu)
 
 > ⚙️ Config · tap to edit
 >
@@ -211,10 +211,10 @@ Text fallback:
 > 💭 `thought_level` · Medium
 > ⚡ `speed` · Standard
 >
-> _values:_ /config model
-> _set:_ /config model 2
+> _values:_ /settings model
+> _set:_ /settings model 2
 
-### `/config model` (unfiltered, 122 options · text, never capped)
+### `/settings model` (unfiltered, 122 options · text, never capped)
 
 > 🧠 Models (122)
 >
@@ -225,10 +225,10 @@ Text fallback:
 > 5. Claude Fable 5.2
 > … (all 122 rows, full names, chunks into 2 messages)
 >
-> _filter:_ /config model gpt
-> _set:_ /config model 2
+> _filter:_ /settings model gpt
+> _set:_ /settings model 2
 
-### `/config model swe` (filtered)
+### `/settings model swe` (filtered)
 
 > 🧠 Models "swe" (29)
 >
@@ -239,10 +239,10 @@ Text fallback:
 > 5. Fusion (Claude Opus 5.5 Medium + SWE-2 Medium)
 > … (all 29 rows)
 >
-> _filter:_ /config model gpt
-> _set:_ /config model 2
+> _filter:_ /settings model gpt
+> _set:_ /settings model 2
 
-### `/config thought_level` (small picker, interactive)
+### `/settings thought_level` (small picker, interactive)
 
 > 💭 Thinking · tap to select
 >
@@ -262,7 +262,7 @@ Text fallback:
 > 4. XHigh
 > 5. Max
 >
-> _set:_ /config `thought_level` 3
+> _set:_ /settings `thought_level` 3
 
 ### Set confirmation + errors
 
@@ -272,7 +272,7 @@ Text fallback:
 
 > ❌ No option #7 · 5 in the last list
 
-> ❌ Unknown option "foo" · try /config
+> ❌ Unknown option "foo" · try /settings
 
 ### `/jobs`
 
@@ -404,7 +404,7 @@ Idle: `⏹ Nothing to stop` · escalation: `⚠️ Agent not stopping, restartin
 >
 > ⏹ /stop · cancel current task
 > 💬 /sessions · list, new, switch, delete
-> ⚙️ /config · model, mode, thinking
+> ⚙️ /settings · model, mode, thinking
 > 📥 /queue · pending prompts
 > ⏰ /jobs · scheduled prompts
 > 🕐 /time · clocks
@@ -446,7 +446,7 @@ IS the interactive help layer.
 Status: 1-10 implemented (branch feat/command-ui) · 9b is standing
 practice, not a feature. Remaining nuances live in §10.
 
-1. **Bridge-local filtering** for `/config <id> <text>`.
+1. **Bridge-local filtering** for `/settings <id> <text>`.
 2. **Uncapped list rendering** with correct chunking at row boundaries.
 3. **Semantic icons** per config option id/category (`model`→🧠,
    `mode`→🧭, `thought_level`/`effort`/`reasoning_*`→💭, `speed`→⚡),
@@ -460,7 +460,7 @@ practice, not a feature. Remaining nuances live in §10.
 7. **Interactive layer**: extend the PlatformTransport contract with
    components (send/edit), implement in telegram.ts and discord.ts, reuse
    the permissions callback plumbing (operator auth, pending-state
-   expiry). Drill-down navigation for `/config` and `/jobs` with `◀ Back`.
+   expiry). Drill-down navigation for `/settings` and `/jobs` with `◀ Back`.
 8. **`/jobs <n>` semantics change**: opens detail instead of running.
 9. **Two-tap delete confirmation** for destructive buttons.
 9b. **setMyCommands registration** kept in sync with the final command

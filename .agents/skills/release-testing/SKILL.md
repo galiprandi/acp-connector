@@ -32,7 +32,7 @@ ACP_MATRIX_AGENTS=devin,opencode pnpm test:matrix   # subset
 `test/e2e/agent-matrix/` boots each real ACP agent (`devin acp`,
 `opencode acp`, `dsh acp`, `npx agy-acp`) in-process with a platform-free
 `MatrixBot` and exercises the actual command surface: `/sessions`,
-`/config` (+ synthetic `mode`), `/queue`, `/jobs` lifecycle, `/time`,
+`/settings` (+ synthetic `mode`), `/queue`, `/jobs` lifecycle, `/time`,
 `/status`, `/help`, prompt round-trips and `session/resume`.
 
 - Opt-in via `ACP_MATRIX=1` — never runs in plain `pnpm test`.

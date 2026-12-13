@@ -99,7 +99,7 @@ src/
 ├── transcriber.ts — voice transcription seam: wraps the audio-transcription package (sherpa-onnx
 │                    Parakeet, lazy runtime+model install into shared user cache)
 ├── state.ts       — StateStore: .acp-connector/state.json (versioned, atomic, 0600)
-│                    + one-shot migration from legacy per-feature files/config fields
+│                    + one-shot migration from legacy per-feature files/settings fields
 ├── jobs.ts        — JobManager: unified once/cron/manual jobs + /jobs command,
 │                    human-time parsing (chrono), every→cron compiler
 ├── bridge-api.ts   — loopback HTTP API backing the acp-tools MCP server
@@ -190,9 +190,9 @@ runtime state: `sessionId`, `aliases`, `jobs`, `network`. Legacy files
 files become `*.migrated`, config fields are stripped. No new
 per-feature state files.
 
-Operator commands are noun-first namespaces: `/sessions`, `/config`,
+Operator commands are noun-first namespaces: `/sessions`, `/settings`,
 `/queue`, `/jobs`, `/time`, `/status`, `/stop` (sole alias), `/help`.
-`/mode`+`/model` merged into `/config` (synthetic `mode` option when the
+`/mode`+`/model` merged into `/settings` (synthetic `mode` option when the
 agent exposes modes via `session/set_mode` only); `/cron`+`/routine`+
 `/reminder`+`/run` merged into `/jobs`; `/new`+`/session`+`/delete`
 merged into `/sessions`. Telegram registers `setMyCommands` for the `/`
@@ -238,7 +238,7 @@ in its area:
 - `pnpm test` — unit + fake-agent e2e (always on, must stay green)
 - `pnpm test:matrix` — **real-agent matrix** (`test/e2e/agent-matrix/`):
   boots `devin acp`, `opencode acp`, `dsh acp`, `npx agy-acp` and runs the
-  real command surface (`/sessions`, `/config`, `/queue`, `/jobs`,
+  real command surface (`/sessions`, `/settings`, `/queue`, `/jobs`,
   `/time`, `/status`, `/help`, prompts, resume). Opt-in via `ACP_MATRIX=1`;
   agents without credentials run everything except prompt round-trips.
   **Mandatory before every release** — see

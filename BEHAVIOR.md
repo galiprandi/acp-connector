@@ -230,26 +230,6 @@
 - tolerates the @botname suffix in /start
 
 ## Module: BridgeBot
-- /config <boolean> true sets a boolean option
-- /config <boolean> with non-boolean value sends hint
-- /config <id> <filter> with a single match applies it directly
-- /config <id> <filter> with multiple matches lists them and numbers pick from it
-- /config <id> <filter> with no match reports the total
-- /config <id> <n> out of range reports the list size
-- /config <id> <n> sets the option by list index
-- /config <id> <value> sets the option by exact value
-- /config <id> lists the option values numbered with current marker
-- /config <unknown> reports the unknown option
-- /config lists all config options with semantic icons and display values
-- /config mode <id> switches mode via set_mode
-- /config mode <n> switches mode by index against the last shown list
-- /config mode <n> without a shown list asks for one
-- /config mode <unknown> reports no match
-- /config mode lists modes as a synthetic picker
-- /config mode on error sends error message
-- /config mode when no modes available reports unknown option
-- /config on error sends error message
-- /config with no config options and no modes sends message
 - /help shows only bridge commands, not agent-advertised ones
 - /new on error sends error message
 - /new when busy refuses with message
@@ -266,6 +246,26 @@
 - /sessions rm on error sends error message
 - /sessions rm without arg shows usage
 - /sessions when not supported sends error
+- /settings <boolean> true sets a boolean option
+- /settings <boolean> with non-boolean value sends hint
+- /settings <id> <filter> with a single match applies it directly
+- /settings <id> <filter> with multiple matches lists them and numbers pick from it
+- /settings <id> <filter> with no match reports the total
+- /settings <id> <n> out of range reports the list size
+- /settings <id> <n> sets the option by list index
+- /settings <id> <value> sets the option by exact value
+- /settings <id> lists the option values numbered with current marker
+- /settings <unknown> reports the unknown option
+- /settings lists all config options with semantic icons and display values
+- /settings mode <id> switches mode via set_mode
+- /settings mode <n> switches mode by index against the last shown list
+- /settings mode <n> without a shown list asks for one
+- /settings mode <unknown> reports no match
+- /settings mode lists modes as a synthetic picker
+- /settings mode on error sends error message
+- /settings mode when no modes available reports unknown option
+- /settings on error sends error message
+- /settings with no config options and no modes sends message
 - /stop clears the queue
 - /stop does not escalate when the turn ends in time
 - /stop escalates to agent restart when the turn ignores cancellation
@@ -421,8 +421,8 @@
 - typing yields to draft frames while streaming and resumes in silence
 
 ## Module: interactive UI (buttons)
-- /config mode renders picker buttons with ✓ on the current and a Back row
-- /config renders a compact drill-down menu with current values
+- /settings mode renders picker buttons with ✓ on the current and a Back row
+- /settings renders a compact drill-down menu with current values
 - jobs back tap re-renders the list menu in place
 - jobs drill-down: open detail, toggle, two-tap delete
 - stale picker taps answer with an expired toast and do not set anything
