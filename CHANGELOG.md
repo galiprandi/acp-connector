@@ -5,6 +5,14 @@ All notable changes to acp-connector will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.34.0] - 2026-12-14
+
+### Added
+- **`telegram_ui` MCP tool — agents stop writing blind** — agents did not know their output renders as a Telegram rich message, so they produced terminal markdown instead of authoring for the native widget surface (tables, collapsible details, expandable quotes, checklists, embedded buttons, collages, slideshows, maps, math, footnotes). The tool uses pull-knowledge: a trigger-rich description visible from session start drives consultation before composing non-trivial output; responses return copy-pasteable markup plus verified platform gotchas per widget — all validated live against real clients, including what does NOT work today (tg-time unpainted in rich messages, mailto inert, callback buttons unrouted). Registered only when a Telegram platform is configured
+
+### Fixed
+- **Streaming survives widget composition** — while the agent types a widget tag (`<details>`, `<tg-collage>`…), frames whose tail holds open tags with incomplete content are rejected by the API with `RICH_MESSAGE_CONTENT_REQUIRED` (verified by live probe) and were killing the draft for the whole turn. Those frames are now dropped as transient — the next frame carries more text and passes — streak-capped at 8 consecutive drops before degrading, so terminally unbalanced markup still falls back instead of freezing the bubble
+
 ## [0.33.0] - 2026-12-13
 
 ### Breaking
