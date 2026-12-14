@@ -87,3 +87,19 @@ Set `"restoreLastSession": false` to opt out: nothing is persisted and every sta
   legacy `aliases.json`/`reminders.json`/`network.json` and the config's
   `cron`/`routines`/`sessionId` fields migrate into it automatically
   (legacy files become `*.migrated`).
+
+### Agent-facing UI guide (`telegram_ui`)
+
+When a Telegram platform is configured, the acp-tools MCP server registers
+`telegram_ui` — a pull-knowledge tool whose trigger-rich description
+teaches the agent to author for Telegram's native rich-message widgets
+(tables, collapsible details, expandable quotes, collages, slideshows,
+embedded buttons, localized dates, maps). Call pattern: no topic → widget
+index; with topic → copy-pasteable syntax + verified platform gotchas.
+Content lives in `src/telegram-ui-guide.ts`; platform availability is
+injected via `BRIDGE_PLATFORMS` in the MCP env. Partial widget markup
+mid-stream (open tags with incomplete content) is rejected by the API
+with `RICH_MESSAGE_CONTENT_REQUIRED` — those frames are dropped as
+transient (streak-capped at 8, then degrade) instead of killing the draft,
+since the next frame carries more text and passes.
+

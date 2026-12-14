@@ -234,3 +234,47 @@ curl -X POST "https://api.telegram.org/bot$TOKEN/setMessageReaction" \
 ```
 
 Measure first, then implement. Record new measured facts in this file.
+
+## Rich-message widgets — live rendering validation (2026-12-14)
+
+User-facing validation of every rich-message widget, sent via the live API
+and visually confirmed on a real Android client. Veredict:
+
+RENDER CORRECTLY in rich messages (all verified visually):
+details (collapsible, tap-expands), expandable blockquote, spoiler (shows
+as shimmering pixels — users may think it is broken, one tap reveals),
+collage grid, slideshow carousel, embedded map, embedded buttons (url +
+copy_text + success/danger/primary styles), checklists (- [x]), native
+tables, pull quotes (aside+cite), media with caption/cite, inline documents
+(tg-document), LaTeX math, footnotes, in-message anchor navigation,
+custom emoji, inline user mentions, tel: links (native dialer options).
+
+DO NOT RENDER / BROKEN today:
+- tg-time in RICH messages: server parses the entity perfectly
+  (date_time with unix+format confirmed in API response) but the client
+  shows only the fallback text. In CLASSIC messages (parse_mode=HTML) it
+  renders localized beautifully ("domingo, 13.12.26 a las 22:42").
+  Rule: write the fallback as the nicely formatted date — readable today,
+  auto-upgrades when clients catch up.
+- tg-time without format= (or empty): REJECTED with
+  RICH_MESSAGE_PHOTO_URL_INVALID despite the doc claiming empty is valid —
+  the parameter is required de facto.
+- mailto: links are inert on tap (at least some clients) — write emails
+  as plain text.
+- callback_data buttons render but nothing routes the tap back to the
+  agent yet (bridge feature pending) — they spin forever if pressed.
+
+STREAMING + WIDGET MARKUP interaction (critical, probed 2026-12-14):
+- While the agent types a widget tag (<details>, <tg-collage>...), frames
+  whose tail holds open tags with incomplete content are REJECTED with
+  RICH_MESSAGE_CONTENT_REQUIRED. Frames with the tag further along pass.
+- IMPLEMENTED: those frames are dropped as transient (streak-capped at 8,
+  then degrade) — the next frame carries more text and passes, so the
+  draft survives widget composition.
+- The final message already falls back to classic plain text on parse
+  errors — unbalanced terminal markup can never lose content.
+
+AGENT-FACING: all of the above powers the telegram_ui MCP tool
+(src/telegram-ui-guide.ts) — injected only when a Telegram platform is
+configured. When validating new widgets, probe the same way: send via
+live API, confirm visually, record the verdict here BEFORE teaching it.

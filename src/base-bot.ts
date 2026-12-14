@@ -2192,6 +2192,7 @@ export abstract class BaseBot implements PlatformBot {
           });
         }
         this.lastDraftFrameAt = Date.now();
+        this.markupDropStreak = 0;
       } catch (err) {
         // Transient failures (network blip, 429) just drop this frame — the
         // next flush or heartbeat supersedes it, and retrying would deepen
@@ -2199,10 +2200,26 @@ export abstract class BaseBot implements PlatformBot {
         // is invalid here) degrade to classic streaming for the rest of the
         // turn: every future frame would fail the same way.
         const kind = (err as Error & { transportKind?: string }).transportKind;
+        const message = err instanceof Error ? err.message : String(err);
         if (kind === 'network' || kind === 'rate_limited') {
           log.debug(`draft frame dropped (${kind}): ${err instanceof Error ? err.message : err}`);
           return;
         }
+        // Partial widget markup mid-stream: while the agent is typing a
+        // <details>/<tg-collage>/etc. the tail holds open tags with incomplete
+        // content, and the API rejects exactly that with CONTENT_REQUIRED
+        // (verified live 2026-12-14). It is transient by nature — the next
+        // frame carries more text and passes. Dropping beats degrading, but
+        // only up to a cap: if the markup never completes, a frozen bubble
+        // is worse than classic streaming.
+        if (kind === 'api' && message.includes('RICH_MESSAGE_CONTENT_REQUIRED')) {
+          this.markupDropStreak++;
+          if (this.markupDropStreak <= 8) {
+            log.debug(`draft frame dropped (partial markup, streak ${this.markupDropStreak})`);
+            return;
+          }
+        }
+        this.markupDropStreak = 0;
         log.warn(
           `draft degraded to classic streaming: ${err instanceof Error ? err.message : err}`
         );
@@ -2325,6 +2342,11 @@ export abstract class BaseBot implements PlatformBot {
       this.draftHeartbeatTimer = null;
     }
   }
+
+  /** Consecutive frames dropped for partial widget markup — resets on any
+   * successful frame; past the cap the markup is probably never completing
+   * and degrading is kinder than a frozen bubble. */
+  private markupDropStreak = 0;
 
   /** Last time a streaming-draft frame was successfully sent — gates the
    * typing loop so typing never competes with frames for the shared budget. */

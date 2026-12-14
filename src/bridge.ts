@@ -229,7 +229,20 @@ export async function run(): Promise<void> {
     name: 'acp-tools',
     command: isTs ? 'npx' : process.execPath,
     args: isTs ? ['tsx', acpToolsScript] : [acpToolsScript],
-    env: [{ name: 'BRIDGE_API_URL', value: `http://127.0.0.1:${bridgeApi.port}` }],
+    env: [
+      { name: 'BRIDGE_API_URL', value: `http://127.0.0.1:${bridgeApi.port}` },
+      // Platform names drive conditional tool registration inside acp-tools
+      // (e.g. telegram_ui only exists when a Telegram platform is configured).
+      {
+        name: 'BRIDGE_PLATFORMS',
+        value: [
+          config.platforms?.telegram ? 'telegram' : '',
+          config.platforms?.discord ? 'discord' : '',
+        ]
+          .filter(Boolean)
+          .join(','),
+      },
+    ],
   });
 
   const acp = new AcpClient({

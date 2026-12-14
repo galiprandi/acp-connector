@@ -2,6 +2,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
+import { telegramUiGuide } from './telegram-ui-guide.js';
 
 /**
  * Unified MCP server giving the agent bridge capabilities: file delivery
@@ -147,5 +148,30 @@ server.registerTool(
     }
   }
 );
+
+// ----------------------------------------------------------- telegram ui
+// Registered only when the bridge runs a Telegram platform (BRIDGE_PLATFORMS
+// is injected by the bridge) — a Discord-only deployment never sees it.
+// Pure static content: no loopback call needed.
+if ((process.env.BRIDGE_PLATFORMS ?? '').split(',').includes('telegram')) {
+  server.registerTool(
+    'telegram_ui',
+    {
+      description:
+        'Telegram native UI authoring guide — read BEFORE composing any non-trivial user-facing output: statistics or data comparisons, image galleries, structured reports, checklists, approval or option prompts, long auxiliary content, locations, documents, source citations. Your output renders as a Telegram rich message with native widgets (tables, collapsible sections, media collages, slideshows, embedded buttons, localized dates, maps). Call without topic for the widget index, or with a topic for copy-pasteable markup patterns and verified platform gotchas. Plain paragraph replies do not need this.',
+      inputSchema: {
+        topic: z
+          .string()
+          .optional()
+          .describe(
+            'Widget to learn: details, quote, spoiler, table, checklist, pullquote, footnotes, anchors, math, map, time, buttons, media, formatting — omit for the full index'
+          ),
+      },
+    },
+    async ({ topic }) => ({
+      content: [{ type: 'text' as const, text: telegramUiGuide(topic) }],
+    })
+  );
+}
 
 await server.connect(new StdioServerTransport());

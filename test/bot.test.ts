@@ -2769,6 +2769,93 @@ describe('BridgeBot native drafts', () => {
     delete mockT.sendRichDraft;
   });
 
+  it('drops frames rejected for partial widget markup without degrading the draft', async () => {
+    // Verified live 2026-12-14: while the agent types a <details>/widget tag
+    // the tail holds open tags with incomplete content and the API rejects
+    // exactly that frame with RICH_MESSAGE_CONTENT_REQUIRED. It is transient
+    // — the next frame carries more text — so the draft must survive.
+    const acp = createMockAcp();
+    // Consume queued updates, then hang forever — the turn stays open
+    // like a long silent tool call, so heartbeats keep firing.
+    acp.nextUpdate = vi.fn(async () => {
+      if ((acp._updates?.length ?? 0) > 0) return acp._updates.shift() as never;
+      return new Promise(() => {}) as never;
+    });
+    let calls = 0;
+    mockT.sendDraft = vi.fn(async (): Promise<Result<void>> => [null, undefined]);
+    mockT.sendRichDraft = vi.fn(async (): Promise<Result<void>> => {
+      calls++;
+      if (calls <= 2) {
+        return [
+          { kind: 'api', message: 'api: 400: Bad Request: RICH_MESSAGE_CONTENT_REQUIRED' } as never,
+          null,
+        ];
+      }
+      return [null, undefined];
+    });
+    const bot = new BridgeBot({
+      acp: acp as unknown as AcpClient,
+      transport: mockT,
+      allowedChatIds: [123],
+      agentCmd: 'acp-agent serve',
+    });
+    await bot.start();
+    acp._pushUpdate({
+      kind: 'update',
+      update: {
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text: '<details><summary>partial widget' },
+      },
+    });
+    await onMessage({ chat: { id: 123 }, text: 'hi' });
+    // Heartbeats at 15s intervals keep flushing frames — first two rejected,
+    // the rest pass; classic streaming must never kick in.
+    await vi.advanceTimersByTimeAsync(45000);
+    expect(calls).toBeGreaterThan(2);
+    expect(mockT.send).not.toHaveBeenCalledWith(123, expect.stringContaining('partial widget'));
+    delete mockT.sendRichDraft;
+  });
+
+  it('degrades after sustained partial-markup rejections instead of freezing forever', async () => {
+    // If the markup never completes, every frame fails the same way — past
+    // the cap, degrading to classic streaming is kinder than a frozen bubble.
+    const acp = createMockAcp();
+    acp.nextUpdate = vi.fn(async () => {
+      if ((acp._updates?.length ?? 0) > 0) return acp._updates.shift() as never;
+      return new Promise(() => {}) as never;
+    });
+    mockT.sendDraft = vi.fn(async (): Promise<Result<void>> => [null, undefined]);
+    mockT.sendRichDraft = vi.fn(
+      async (): Promise<Result<void>> => [
+        { kind: 'api', message: 'api: 400: Bad Request: RICH_MESSAGE_CONTENT_REQUIRED' } as never,
+        null,
+      ]
+    );
+    mockT.send = vi.fn(
+      async (): Promise<Result<{ messageId: number }>> => [null, { messageId: 42 } as never]
+    );
+    const bot = new BridgeBot({
+      acp: acp as unknown as AcpClient,
+      transport: mockT,
+      allowedChatIds: [123],
+      agentCmd: 'acp-agent serve',
+    });
+    await bot.start();
+    await onMessage({ chat: { id: 123 }, text: 'hi' });
+    acp._pushUpdate({
+      kind: 'update',
+      update: {
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text: '<details><summary>never closes' },
+      },
+    });
+    // 45s of heartbeats+flushes >> the 8-drop cap — degradation must happen.
+    await vi.advanceTimersByTimeAsync(45000);
+    const richCalls = mockT.sendRichDraft.mock.calls.length;
+    expect(richCalls).toBeLessThan(20); // stopped rich well before the cap of frames
+    delete mockT.sendRichDraft;
+  });
+
   it('treats whitespace-only streamed text as empty markdown', async () => {
     // The API also rejects whitespace-only markdown — leading chunk noise
     // (newlines/indentation) must not trigger a degrading rejection.

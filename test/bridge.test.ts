@@ -133,6 +133,7 @@ interface MockBotInstance {
 }
 
 let lastAcpInstance: MockAcpInstance | null = null;
+let lastAcpConstructorOpts: unknown;
 let lastBotInstance: MockBotInstance | null = null;
 let lastBotOpts: { transportsSummary?: () => string | null } | null = null;
 
@@ -151,7 +152,8 @@ vi.mock('../src/acp-client.ts', () => ({
       return this.proc !== null && this.proc.exitCode === null;
     }
     onPermission: ((params: unknown) => Promise<unknown>) | null = null;
-    constructor() {
+    constructor(opts?: unknown) {
+      lastAcpConstructorOpts = opts;
       lastAcpInstance = this as unknown as MockAcpInstance & {
         proc: { exitCode: number | null; pid?: number } | null;
       };
@@ -611,5 +613,18 @@ describe('bridge', () => {
     const enqueue = lastHttpServerArgs?.enqueue;
     enqueue?.('hello', 123, undefined, undefined);
     expect(mockBot.enqueuePrompt).toHaveBeenCalledWith('hello', 123, undefined, undefined, 'http');
+  });
+
+  it('injects BRIDGE_PLATFORMS into the acp-tools MCP env for conditional tool registration', async () => {
+    // telegram_ui must only exist when telegram is configured — the bridge
+    // tells acp-tools which platforms are live through this env var.
+    mockConfig = { ...validConfig };
+    await run();
+    const opts = lastAcpConstructorOpts as {
+      mcpServers?: Array<{ name?: string; env?: Array<{ name: string; value: string }> }>;
+    };
+    const acpTools = opts.mcpServers?.find((s) => s.name === 'acp-tools');
+    const platforms = acpTools?.env?.find((e) => e.name === 'BRIDGE_PLATFORMS');
+    expect(platforms?.value).toBe('telegram');
   });
 });

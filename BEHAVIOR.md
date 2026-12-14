@@ -408,7 +408,9 @@
 - a draft API rejecting empty rich blocks never fires across a silent turn (smoke)
 - a rate-limited draft frame drops without degrading the draft
 - composes rich drafts with native thinking and collapsible tool details
+- degrades after sustained partial-markup rejections instead of freezing forever
 - does not use drafts when nativeDrafts is false
+- drops frames rejected for partial widget markup without degrading the draft
 - falls back to classic streaming when the draft errors
 - heartbeat re-sends composed rich content while the turn is open
 - heartbeat refreshes a silent turn with the plain empty draft, never empty rich blocks
@@ -467,6 +469,7 @@
 - health reports agent alive with pid and ok status while the process runs
 - health reports degraded when the agent process is dead
 - health reports degraded when there is no agent process at all
+- injects BRIDGE_PLATFORMS into the acp-tools MCP env for conditional tool registration
 - injects an aggregated transports summary into every bot
 - keeps a /prompt chatId present in the platform allowlist
 - polling error outranks a dead agent in the overall status
@@ -932,6 +935,13 @@
 - imports pending reminders as once jobs
 - is a no-op when there is nothing to migrate
 - is idempotent — second run changes nothing
+
+## Module: telegramUiGuide
+- documents verified platform gotchas, not wishful thinking
+- every topic guide exists for all indexed widgets
+- points unknown topics back to the index
+- returns a copy-pasteable guide for a known topic
+- returns the index when called without a topic
 
 ## Module: WorkerTranscriber lifecycle
 - a worker crash rejects in-flight requests and the next one respawns
