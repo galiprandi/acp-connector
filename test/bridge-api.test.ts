@@ -96,7 +96,11 @@ describe('jobs api — create', () => {
     expect(b.json.ok).toBe(true);
 
     expect((await api('/jobs/create', { every: '45m', prompt: 'x' })).json.ok).toBe(false);
+    expect((await api('/jobs/create', { every: '3d', prompt: 'x' })).json.ok).toBe(false);
     expect((await api('/jobs/create', { expr: 'bad', prompt: 'x' })).json.ok).toBe(false);
+    const daily = await api('/jobs/create', { every: '1d', prompt: 'daily' });
+    expect(daily.json.ok).toBe(true);
+    expect((daily.json.job as { trigger: { expr: string } }).trigger.expr).toBe('0 0 * * *');
   });
 
   it('creates manual jobs that require a name', async () => {

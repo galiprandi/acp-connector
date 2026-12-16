@@ -89,7 +89,7 @@ Optional. Enable in config:
 | `callbackAllow` | `string[]` | `[]` | Hostnames accepted as `callbackUrl` targets besides public ones (loopback/private hosts are rejected by default) |
 | `forwardHeaders` | `boolean` | `false` | Forward request headers to agent (`Authorization` always stripped) |
 | `maxBodySize` | `number` | `1048576` | Max body size in bytes (1MB) |
-| `rateLimit` | `number` | `60` | Max requests per minute |
+| `rateLimit` | `number` | `60` | Max authorized requests per minute (rejected auth attempts do not consume the bucket) |
 
 ### `GET /health`
 
@@ -182,6 +182,8 @@ The bridge returns `200 {ok:true}` immediately. When the agent finishes, the bri
 ```
 
 If the prompt fails, `error` contains the error message and `response` is empty. The callback is fire-and-forget — failures are logged but not retried.
+
+`callbackUrl` is SSRF-guarded: only `http(s)` URLs whose host is a public IP or resolves only to public addresses are accepted (loopback, private, link-local, CGNAT, multicast, documentation/reserved ranges and `*.localhost` are rejected). The check resolves hostnames via DNS and rejects if resolution fails; `callbackAllow` bypasses it for explicit hosts. The destination is revalidated immediately before delivery, redirects are not followed, and delivery times out after 10 seconds.
 
 ## Media handling
 

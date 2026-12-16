@@ -123,6 +123,9 @@ export class AcpClient {
   private _sessionReject: ((reason?: unknown) => void) | null;
   private _started: boolean;
   private _killed: boolean;
+  /** FIFO shared turn lock across bots sharing this single ACP session. */
+  private _turnQueue: Array<() => void> = [];
+  private _turnHeld = false;
 
   /**
    * @param opts - Constructor options.
@@ -334,6 +337,34 @@ export class AcpClient {
     return { outcome: { outcome: 'cancelled' } };
   }
 
+  /**
+   * Acquire the shared turn lock for this ACP session. Every bot sharing
+   * one AcpClient has its own queue, but the protocol exposes one update
+   * stream per session — Turns must be serialized bridge-wide so a bot's
+   * drain loop can't steal another bot's updates. Resolves with an
+   * idempotent release function; waiters are granted in FIFO order.
+   */
+  acquireTurn(): Promise<() => void> {
+    return new Promise((resolve) => {
+      const grant = () => {
+        this._turnHeld = true;
+        let released = false;
+        resolve(() => {
+          if (released) return;
+          released = true;
+          this._turnHeld = false;
+          const next = this._turnQueue.shift();
+          if (next) next();
+        });
+      };
+      if (!this._turnHeld && this._turnQueue.length === 0) {
+        grant();
+      } else {
+        this._turnQueue.push(grant);
+      }
+    });
+  }
+
   async prompt(text: string | ContentBlock | ContentBlock[]): Promise<PromptResponse> {
     if (!this.session) throw new Error('ACP session not started');
     return this.session.prompt(text);
@@ -391,10 +422,20 @@ export class AcpClient {
    */
   async newSession(): Promise<string> {
     if (!this._ctx) throw new Error('ACP context not available');
-    await this.closeSession();
-    if (this.session) this.session.dispose();
+    const previous = this.session;
     const builder = this._ctx.buildSession(this._sessionParams({}) as NewSessionRequest);
     const session = await builder.start();
+    // The new session is live — only now retire the old one. Closing and
+    // disposing before creation succeeded left the client with a dead
+    // session whenever session/new failed.
+    await this.closeSession();
+    if (previous && previous !== session) {
+      try {
+        previous.dispose();
+      } catch {
+        // session may already be disposed
+      }
+    }
     this.session = session;
     this.sessionId = session.sessionId;
     this.onSessionIdChange?.(session.sessionId);
@@ -442,8 +483,7 @@ export class AcpClient {
       throw new Error('Agent does not support session/resume or session/load');
     }
 
-    if (this.session) this.session.dispose();
-
+    const previous = this.session;
     const loadParams = this._sessionParams({ sessionId }) as
       | ResumeSessionRequest
       | LoadSessionRequest;
@@ -465,6 +505,15 @@ export class AcpClient {
       sessionId,
       ...(response as Partial<NewSessionResponse>),
     } as NewSessionResponse);
+    // Only dispose the old session after the switch actually succeeded —
+    // a failed load must leave the active session untouched and usable.
+    if (previous && previous !== session) {
+      try {
+        previous.dispose();
+      } catch {
+        // session may already be disposed
+      }
+    }
     this.session = session;
     this.sessionId = session.sessionId;
     this.onSessionIdChange?.(session.sessionId);

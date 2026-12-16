@@ -22,6 +22,8 @@ function createServer(overrides: Partial<HttpServerOptions> = {}) {
     port: 0, // use port 0 for ephemeral port in tests
     enqueue: enqueue as unknown as EnqueueFn,
     getHealth: getHealth as unknown as GetHealthFn,
+    // Deterministic public DNS for callbackUrl hostnames (no network).
+    callbackLookup: async () => ['93.184.216.34'],
     ...overrides,
   });
   return { server: server as unknown as TestableHttpServer, enqueue, getHealth };

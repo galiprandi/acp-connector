@@ -76,7 +76,7 @@ All scheduled and manual prompts — one namespace for what used to be cron, rou
 | Form | Example | Creates |
 |---|---|---|
 | `in <dur>` / `in <n> <unit>` | `in 20m`, `in 2 hours` | once job |
-| `every <dur>` | `every 1h`, `every 30m` | recurring (compiled to cron) |
+| `every <dur>` | `every 1h`, `every 30m`, `every 1d` | recurring (compiled to cron; multi-day intervals like `3d` are rejected — cron day-of-month steps drift across months, use a raw cron expr) |
 | natural/absolute | `friday 9am`, `2026-11-20 18:00`, `tomorrow 18hs` | once job (needs `timezone` or explicit offset) |
 | 5-field cron | `0 9 * * 1-5` | recurring |
 | `manual` | `as briefing manual summarize my day` | manual job — **requires `as <name>`** |

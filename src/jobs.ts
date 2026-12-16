@@ -100,6 +100,10 @@ const _EVERY_RE =
  * Convert a human interval ("30m", "2h", "1d", "1w") into a 5-field cron
  * expression. Returns null when the interval cannot be represented
  * (callers should then ask for a raw cron `expr`).
+ *
+ * Day intervals > 1 are rejected: cron's day-of-month step (`*\/n`) resets
+ * at every month boundary, so "every 3d" would fire on Feb 28 then Mar 1
+ * — only daily (1d) is safely representable.
  */
 export function everyToCron(every: string): string | null {
   const m = _EVERY_RE.exec(every);
@@ -120,9 +124,9 @@ export function everyToCron(every: string): string | null {
     if (n !== 1) return null;
     return '0 0 * * 0';
   }
-  // days
-  if (n >= 32) return null;
-  return `0 0 */${n} * *`;
+  // days: only 1d (daily) is safe; */n resets at month boundaries
+  if (n !== 1) return null;
+  return '0 0 * * *';
 }
 
 /**

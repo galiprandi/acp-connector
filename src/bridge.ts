@@ -491,16 +491,27 @@ export async function run(): Promise<void> {
     // chatId from the request body is only honored when present in the
     // platform allowlist — otherwise replies would go to channels outside
     // the operator's control.
-    enqueue: (text, chatId, blocks, onComplete) => {
+    enqueue: (text, chatId, blocks, onComplete, onChunk) => {
       const allowedChatIds = new Set(tg?.allowedChatIds ?? []);
       let chatTarget = chatId;
       if (chatTarget !== undefined && !allowedChatIds.has(chatTarget)) {
         log.warn(`dropping /prompt chatId ${chatTarget} — not in allowedChatIds`);
         chatTarget = undefined;
       }
-      for (const bot of bots) {
-        bot.enqueuePrompt(text, chatTarget, blocks, onComplete, 'http');
-      }
+      // Route to exactly one bot: headless/invalid-chat prompts must not
+      // fan out to every platform (duplicate turns and duplicate callbacks).
+      const target =
+        chatTarget !== undefined
+          ? (routeBots(bots, chatTarget)[0] ?? primaryBot ?? bots[0])
+          : (primaryBot ?? bots[0]);
+      if (!target) return;
+      const pending =
+        onChunk !== undefined
+          ? target.enqueuePrompt(text, chatTarget, blocks, onComplete, 'http', onChunk)
+          : target.enqueuePrompt(text, chatTarget, blocks, onComplete, 'http');
+      void pending?.catch((err: unknown) => {
+        log.warn(`enqueue to ${target.platform ?? 'unknown'} failed: ${(err as Error).message}`);
+      });
     },
     getHealth: () => {
       // Honest liveness: the agent is healthy only while its child
@@ -656,9 +667,16 @@ export async function run(): Promise<void> {
       config: config.a2a,
       network: a2aNetwork,
       selfId,
-      enqueue: (text, chatId, blocks, onComplete) => {
+      enqueue: (text, chatId, blocks, onComplete, onChunk) => {
         const target = primaryBot ?? bots[0];
-        target?.enqueuePrompt(text, chatId, blocks, onComplete, 'a2a');
+        if (!target) return;
+        const pending =
+          onChunk !== undefined
+            ? target.enqueuePrompt(text, chatId, blocks, onComplete, 'a2a', onChunk)
+            : target.enqueuePrompt(text, chatId, blocks, onComplete, 'a2a');
+        void pending?.catch((err: unknown) => {
+          log.warn(`enqueue to ${target.platform ?? 'unknown'} failed: ${(err as Error).message}`);
+        });
       },
       onJoin: (req) => a2aManager.handleJoinRequest(req),
       onConfirm: (peerId, peerSecret) => a2aManager.handleConfirm(peerId, peerSecret),

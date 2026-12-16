@@ -93,7 +93,8 @@ export interface BaseBotOpts {
 }
 
 export interface QueueItem {
-  channelId: string | number;
+  /** Target chat; absent for headless/injected prompts with no chat reply surface. */
+  channelId?: string | number;
   text: string;
   blocks?: ContentBlock[];
   onComplete?: (response: string, error?: string) => void;
@@ -142,6 +143,8 @@ export abstract class BaseBot implements PlatformBot {
   protected onPrompt: ((text: string, chatId: number | string) => void) | null;
   protected queue: QueueItem[];
   protected busy: boolean;
+  /** True while the queue loop owns (or is waiting to acquire) the turn. */
+  private _queueActive: boolean;
   protected currentMessageId: number | string | null;
   protected streamBuffer: string;
   protected streamTimer: NodeJS.Timeout | null;
@@ -240,6 +243,7 @@ export abstract class BaseBot implements PlatformBot {
     this.onPrompt = onPrompt;
     this.queue = [];
     this.busy = false;
+    this._queueActive = false;
     this.currentMessageId = null;
     this.streamBuffer = '';
     this.streamTimer = null;
@@ -712,17 +716,34 @@ export abstract class BaseBot implements PlatformBot {
     return true;
   }
 
+  /**
+   * Resolve a queued item's completion callback and clear its queued
+   * reaction when it is removed without ever being processed. Idempotent
+   * callbacks are safe; throwing callbacks must not break queue cleanup.
+   */
+  private _discardQueuedItem(item: QueueItem, reason: string): void {
+    if (item.queuedReaction && item.messageId !== undefined && item.channelId !== undefined) {
+      this._clearQueuedReaction(item.channelId, item.messageId).catch(() => {});
+    }
+    try {
+      item.onComplete?.('', reason);
+    } catch (err) {
+      log.warn(`onComplete for cancelled prompt failed: ${(err as Error).message}`);
+    }
+  }
+
+  /** Drop every queued item, resolving their callbacks with `reason`. */
+  private _clearQueued(reason: string): number {
+    const items = this.queue.splice(0);
+    for (const item of items) this._discardQueuedItem(item, reason);
+    return items.length;
+  }
+
   private async _handleQueueCommand(channelId: string | number, arg: string): Promise<boolean> {
     const sub = arg.split(/\s+/)[0]?.toLowerCase();
 
     if (sub === 'clear') {
-      const count = this.queue.length;
-      for (const item of this.queue) {
-        if (item.queuedReaction && item.messageId !== undefined) {
-          this._clearQueuedReaction(item.channelId, item.messageId).catch(() => {});
-        }
-      }
-      this.queue = [];
+      const count = this._clearQueued('queue cleared');
       await this.sendMessage(
         channelId,
         count === 0 ? '📥 Queue is already empty' : `📥 Cleared ${count} queued prompt(s)`
@@ -740,9 +761,7 @@ export abstract class BaseBot implements PlatformBot {
         return true;
       }
       const [removed] = this.queue.splice(idx - 1, 1);
-      if (removed.queuedReaction && removed.messageId !== undefined) {
-        this._clearQueuedReaction(removed.channelId, removed.messageId).catch(() => {});
-      }
+      this._discardQueuedItem(removed, 'cancelled');
       await this.sendMessage(channelId, `📥 Cancelled ${idx} · ${truncPrompt(removed.text)}`);
       return true;
     }
@@ -1440,7 +1459,15 @@ export abstract class BaseBot implements PlatformBot {
    */
   protected async _handleStopCommand(channelId: string | number): Promise<boolean> {
     if (!this.busy) {
-      await this.sendMessage(channelId, '⏹ Nothing to stop');
+      // A queue can exist without a local turn (e.g. waiting for another
+      // bot's shared ACP turn) — /stop must still clear it and resolve
+      // the queued callbacks.
+      if (this.queue.length > 0) {
+        const count = this._clearQueued('cancelled');
+        await this.sendMessage(channelId, `⏹ Cleared ${count} queued prompt(s)`);
+      } else {
+        await this.sendMessage(channelId, '⏹ Nothing to stop');
+      }
       return true;
     }
     if (this.cancelState) {
@@ -1454,7 +1481,7 @@ export abstract class BaseBot implements PlatformBot {
       await this.sendMessage(channelId, `Stop failed: ${(err as Error).message}`);
       return true;
     }
-    this.queue = [];
+    this._clearQueued('cancelled');
     this.cancelState = {
       requestedAt: Date.now(),
       timer: this._armCancelEscalation(channelId),
@@ -1572,7 +1599,7 @@ export abstract class BaseBot implements PlatformBot {
   }
 
   hasActivePrompt(): boolean {
-    return this.currentChannelId !== null;
+    return this.busy;
   }
 
   protected _sanitize(text: string, maxLen = 80): string {
@@ -1594,10 +1621,11 @@ export abstract class BaseBot implements PlatformBot {
     source?: PromptSource,
     onChunk?: (chunk: string) => void
   ): Promise<void> {
-    if (!chatId) return;
     // Allowlist defense in depth: routing should never deliver cross-platform,
     // but even if a caller does, a foreign chatId must never reach the queue.
-    if (!this.ownsChat(chatId)) {
+    // A missing chatId is valid — injected/headless prompts still run and
+    // resolve via onComplete/onChunk without a chat delivery surface.
+    if (chatId !== undefined && !this.ownsChat(chatId)) {
       log.warn(
         `dropping ${source ?? 'direct'} prompt for foreign chat ${this._maskId(chatId)} — not in allowlist`
       );
@@ -1607,12 +1635,13 @@ export abstract class BaseBot implements PlatformBot {
     // Commands are processed for user messages and first-class operator
     // entry points (jobs, http when opted in) — agent-job prompts, a2a
     // prompts and non-opted http prompts are remote content: agent input,
-    // not bridge administration.
+    // not bridge administration. Without a chat there is nowhere to send
+    // command output, so slash-prefixed text is agent input too.
     const isRemoteContent =
       source === 'a2a' ||
       (source === 'http' && !this.httpCommandsAllowed) ||
       source === 'agent-job';
-    if (!isRemoteContent) {
+    if (!isRemoteContent && chatId !== undefined) {
       // Command outputs may render ephemeral in groups — the dispatch window
       // marks which chat is mid-command so platforms can target the invoker.
       this._commandChatId = chatId;
@@ -1622,11 +1651,11 @@ export abstract class BaseBot implements PlatformBot {
         this._commandChatId = null;
       }
     }
-    if (!isRemoteContent && text.startsWith('/') && this.onCommand) {
+    if (!isRemoteContent && chatId !== undefined && text.startsWith('/') && this.onCommand) {
       const handled = await this.onCommand(text, chatId);
       if (handled) return;
     }
-    if (this.echoInjectedPrompts && source) {
+    if (this.echoInjectedPrompts && source && chatId !== undefined) {
       const icon =
         source === 'job' || source === 'agent-job' ? '⏰' : source === 'http' ? '🌐' : '🔁';
       const label = `[${source}]`;
@@ -1642,7 +1671,9 @@ export abstract class BaseBot implements PlatformBot {
     if (this.queue.length >= MAX_QUEUE) {
       log.warn(`prompt queue full (${MAX_QUEUE}), dropping ${source ?? 'user'} prompt`);
       onComplete?.('', 'queue full');
-      void this.sendMessage(chatId, '⚠️ Queue is full — try again later.').catch(() => {});
+      if (chatId !== undefined) {
+        void this.sendMessage(chatId, '⚠️ Queue is full — try again later.').catch(() => {});
+      }
       return;
     }
     this.queue.push({ channelId: chatId, text, blocks, onComplete, onChunk, source });
@@ -1684,20 +1715,45 @@ export abstract class BaseBot implements PlatformBot {
   }
 
   protected async _processQueue(): Promise<void> {
-    if (this.busy || this.queue.length === 0) return;
+    if (this._queueActive || this.queue.length === 0) return;
+    this._queueActive = true;
+    let releaseTurn: (() => void) | undefined;
+    try {
+      const acquireTurn = (this.acp as unknown as { acquireTurn?: () => Promise<() => void> })
+        .acquireTurn;
+      if (typeof acquireTurn === 'function') {
+        releaseTurn = await acquireTurn.call(this.acp);
+      }
+      // `/queue clear` / `/stop` may have emptied the queue while waiting
+      // for the bridge-wide ACP turn lock.
+      if (this.queue.length === 0) return;
+      // biome-ignore lint/style/noNonNullAssertion: queue is non-empty (checked above)
+      const item = this.queue.shift()!;
+      await this._runTurn(item);
+    } finally {
+      try {
+        releaseTurn?.();
+      } catch {
+        // release is idempotent/best-effort
+      }
+      this._queueActive = false;
+      // Re-check in the same tick as clearing the flag — no await between
+      // means an enqueue racing the release can't get lost.
+      if (this.queue.length > 0 && !this.busy) void this._processQueue();
+    }
+  }
 
-    // biome-ignore lint/style/noNonNullAssertion: queue is non-empty (checked above)
-    const item = this.queue.shift()!;
+  private async _runTurn(item: QueueItem): Promise<void> {
     const { channelId, text, blocks, onComplete } = item;
 
-    if (item.queuedReaction && item.messageId !== undefined) {
+    if (item.queuedReaction && item.messageId !== undefined && channelId !== undefined) {
       this._clearQueuedReaction(channelId, item.messageId).catch(() => {});
     }
     this.busy = true;
     this.busySince = Date.now();
     const tlog = log.child({
       platform: this.platformName,
-      chat: this._maskId(channelId),
+      chat: channelId !== undefined ? this._maskId(channelId) : 'none',
       source: item.source,
     });
     tlog.info('turn started');
@@ -1705,14 +1761,14 @@ export abstract class BaseBot implements PlatformBot {
     this.thoughtBuffer = '';
     this.currentMessageId = null;
     this.streamDirty = false;
-    this.currentChannelId = channelId;
+    this.currentChannelId = channelId ?? null;
     this.toolCalls = new Map();
     // Native-draft turns: the ephemeral Telegram draft carries all feedback
     // (empty = native 'Thinking…'), so the first real message only exists
     // when the final response is persisted. Fire-and-forget — a failure
     // here just means the first flush degrades to classic streaming.
     this.draftActive = false;
-    if (this.streaming && this.nativeDrafts && this._supportsDrafts()) {
+    if (channelId !== undefined && this.streaming && this.nativeDrafts && this._supportsDrafts()) {
       this.draftActive = true;
       this.draftSeq += 1;
       const seq = this.draftSeq;
@@ -1733,10 +1789,10 @@ export abstract class BaseBot implements PlatformBot {
     // Typing feedback runs from turn start to turn end, but yields to
     // streaming draft frames: both share one per-chat rate budget, and the
     // bubble is the better signal while content flows. See the loop itself.
-    this._startTypingLoop();
+    if (channelId !== undefined) this._startTypingLoop();
     this.planText = '';
     const startedAtMs = Date.now();
-    if (this.onPrompt) this.onPrompt(text, channelId);
+    if (this.onPrompt && channelId !== undefined) this.onPrompt(text, channelId);
     this._emit('prompt.started', { text }, channelId, item.source);
 
     // User messages carry sender identity: prepend `[Platform/Chat] Name:`
@@ -1754,119 +1810,127 @@ export abstract class BaseBot implements PlatformBot {
 
     let errorMsg: string | undefined;
     try {
-      // session/prompt only resolves when the turn ENDS — awaiting it before
-      // reading updates meant the entire update stream was consumed in one
-      // burst after the fact and nothing ever streamed live. The drain loop
-      // starts immediately and consumes updates while the prompt is in
-      // flight; the prompt promise gates completion and error propagation.
-      // biome-ignore lint/suspicious/noExplicitAny: SDK update types are complex and dynamic
-      let message: any = null;
-      // Cancelled once the turn settles — an orphaned drain parked on a
-      // never-resolving update source would spin microtasks forever.
-      let drainActive = true;
-      const drain = (async () => {
-        for (;;) {
-          // biome-ignore lint/suspicious/noExplicitAny: SDK update types are complex and dynamic
-          const m: any = await this.acp.nextUpdate();
-          if (!drainActive) return null;
-          if (!m) {
-            await new Promise((r) => setImmediate(r));
-            continue;
-          }
-          if (m.kind === 'stop') return m;
-          if (m.update) this._handleUpdate(m.update);
-        }
-      })();
-      drain.catch(() => {}); // rejection surfaces through the race below
-      const promptPromise = this.acp.prompt(promptPayload);
-      promptPromise.catch(() => {}); // rejection surfaces through the race below
       try {
-        message = await Promise.race([drain, promptPromise.then(() => drain)]);
-        // A rejected prompt means the agent reported failure even if updates
-        // streamed — surface it instead of swallowing the turn outcome.
-        await promptPromise;
-      } finally {
-        drainActive = false;
-      }
+        // session/prompt only resolves when the turn ENDS — awaiting it before
+        // reading updates meant the entire update stream was consumed in one
+        // burst after the fact and nothing ever streamed live. The drain loop
+        // starts immediately and consumes updates while the prompt is in
+        // flight; the prompt promise gates completion and error propagation.
+        // biome-ignore lint/suspicious/noExplicitAny: SDK update types are complex and dynamic
+        let message: any = null;
+        // Cancelled once the turn settles — an orphaned drain parked on a
+        // never-resolving update source would spin microtasks forever.
+        let drainActive = true;
+        const drain = (async () => {
+          for (;;) {
+            // biome-ignore lint/suspicious/noExplicitAny: SDK update types are complex and dynamic
+            const m: any = await this.acp.nextUpdate();
+            if (!drainActive) return null;
+            if (!m) {
+              await new Promise((r) => setImmediate(r));
+              continue;
+            }
+            if (m.kind === 'stop') return m;
+            if (m.update) this._handleUpdate(m.update, item.onChunk);
+          }
+        })();
+        drain.catch(() => {}); // rejection surfaces through the race below
+        const promptPromise = this.acp.prompt(promptPayload);
+        promptPromise.catch(() => {}); // rejection surfaces through the race below
+        try {
+          message = await Promise.race([drain, promptPromise.then(() => drain)]);
+          // A rejected prompt means the agent reported failure even if updates
+          // streamed — surface it instead of swallowing the turn outcome.
+          await promptPromise;
+        } finally {
+          drainActive = false;
+        }
 
-      await this._flushStream();
-      await this._finalizeTurnMessage();
-      await this._flushOverflow();
+        await this._flushStream();
+        await this._finalizeTurnMessage();
+        await this._flushOverflow();
 
-      const respLen = this.streamBuffer.length;
-      const respPreview = this.streamBuffer.slice(0, this.previewLength).replace(/\n/g, ' ');
-      log.info(`🤖 ${respPreview}${respLen > this.previewLength ? '…' : ''}`);
+        const respLen = this.streamBuffer.length;
+        const respPreview = this.streamBuffer.slice(0, this.previewLength).replace(/\n/g, ' ');
+        log.info(`🤖 ${respPreview}${respLen > this.previewLength ? '…' : ''}`);
 
-      if (!this.streamBuffer && this.currentChannelId) {
-        const stopReason = message?.stopReason;
-        if (stopReason && stopReason !== 'end_turn') {
-          await this._sendPlain(`[${stopReason}]`);
+        if (!this.streamBuffer && this.currentChannelId) {
+          const stopReason = message?.stopReason;
+          if (stopReason && stopReason !== 'end_turn') {
+            await this._sendPlain(`[${stopReason}]`);
+          }
+        }
+        this.lastError = null;
+        this._emit(
+          'prompt.completed',
+          {
+            text,
+            response: this.streamBuffer,
+            stopReason: message?.stopReason,
+            durationMs: Date.now() - startedAtMs,
+          },
+          channelId,
+          item.source
+        );
+        tlog.info(
+          `turn ended (${message?.stopReason ?? 'unknown'}, ${Date.now() - startedAtMs}ms)`
+        );
+      } catch (err) {
+        errorMsg = (err as Error).message;
+        tlog.warn(`turn failed: ${errorMsg}`);
+        this._emit(
+          'prompt.error',
+          { text, error: errorMsg, durationMs: Date.now() - startedAtMs },
+          channelId,
+          item.source
+        );
+        // When a stop is in flight, the error is almost always the artifact
+        // of our own escalation (session disposed, connection closed) — the
+        // user asked for exactly this. Report the stop, not a failure.
+        if (!this.cancelState) {
+          this.lastError = { message: errorMsg, at: Date.now() };
+          if (channelId !== undefined) {
+            await this._sendPlain(`Error: ${errorMsg}`).catch(() => {});
+          }
         }
       }
-      this.lastError = null;
-      this._emit(
-        'prompt.completed',
-        {
-          text,
-          response: this.streamBuffer,
-          stopReason: message?.stopReason,
-          durationMs: Date.now() - startedAtMs,
-        },
-        channelId,
-        item.source
-      );
-      tlog.info(`turn ended (${message?.stopReason ?? 'unknown'}, ${Date.now() - startedAtMs}ms)`);
-    } catch (err) {
-      errorMsg = (err as Error).message;
-      tlog.warn(`turn failed: ${errorMsg}`);
-      this._emit(
-        'prompt.error',
-        { text, error: errorMsg, durationMs: Date.now() - startedAtMs },
-        channelId,
-        item.source
-      );
-      // When a stop is in flight, the error is almost always the artifact
-      // of our own escalation (session disposed, connection closed) — the
-      // user asked for exactly this. Report the stop, not a failure.
-      if (!this.cancelState) {
-        this.lastError = { message: errorMsg, at: Date.now() };
-        await this._sendPlain(`Error: ${errorMsg}`);
+
+      try {
+        onComplete?.(this.streamBuffer, errorMsg);
+      } catch (err) {
+        log.warn(`onComplete for prompt failed: ${(err as Error).message}`);
+      }
+    } finally {
+      // A permission outliving its turn can never be legitimately answered
+      // — the agent already moved on. Resolve it so neither the promise
+      // nor the buttons linger.
+      // A bare working-draft means the turn produced nothing — cancelled,
+      // errored or empty before the first chunk. Leaving it behind would
+      // falsely read as still-working forever, so it is removed; terminal
+      // messages (Stopped/Error) are sent separately either way.
+      this._cancelPendingPermission();
+      this._stopTypingLoop();
+      this._stopDraftHeartbeat();
+      this.draftActive = false;
+      this.busy = false;
+      this.busySince = null;
+      this.lastTurnEndAt = Date.now();
+      this.currentMessageId = null;
+      this.streamBuffer = '';
+      this.thoughtBuffer = '';
+
+      // The turn settled with a stop in flight — this is the earliest
+      // moment "Stopped" is true, however it ended (cancelled, error,
+      // escalation restart). Only now is the queue actually usable again.
+      if (this.cancelState) {
+        clearTimeout(this.cancelState.timer);
+        this.cancelState = null;
+        this._emit('prompt.cancelled', {}, channelId, item.source);
+        if (channelId !== undefined) {
+          await this.sendMessage(channelId, '⏹ Stopped.').catch(() => {});
+        }
       }
     }
-
-    if (onComplete) {
-      onComplete(this.streamBuffer, errorMsg);
-    }
-
-    // A permission outliving its turn can never be legitimately answered
-    // — the agent already moved on. Resolve it so neither the promise
-    // nor the buttons linger.
-    // A bare working-draft means the turn produced nothing — cancelled,
-    // errored or empty before the first chunk. Leaving it behind would
-    // falsely read as still-working forever, so it is removed; terminal
-    // messages (Stopped/Error) are sent separately either way.
-    this._cancelPendingPermission();
-    this._stopTypingLoop();
-    this._stopDraftHeartbeat();
-    this.draftActive = false;
-    this.busy = false;
-    this.busySince = null;
-    this.lastTurnEndAt = Date.now();
-    this.currentMessageId = null;
-    this.streamBuffer = '';
-    this.thoughtBuffer = '';
-
-    // The turn settled with a stop in flight — this is the earliest
-    // moment "Stopped" is true, however it ended (cancelled, error,
-    // escalation restart). Only now is the queue actually usable again.
-    if (this.cancelState) {
-      clearTimeout(this.cancelState.timer);
-      this.cancelState = null;
-      this._emit('prompt.cancelled', {}, channelId, item.source);
-      await this.sendMessage(channelId, '⏹ Stopped.').catch(() => {});
-    }
-
-    this._processQueue();
   }
 
   /**
@@ -1925,11 +1989,18 @@ export abstract class BaseBot implements PlatformBot {
   protected async _deleteMessage(_messageId: string | number): Promise<void> {}
 
   // biome-ignore lint/suspicious/noExplicitAny: SDK update types are complex and dynamic
-  protected _handleUpdate(update: any): void {
+  protected _handleUpdate(update: any, onChunk?: (chunk: string) => void): void {
     switch (update.sessionUpdate) {
       case 'agent_message_chunk':
         if (update.content?.type === 'text') {
           this.streamBuffer += update.content.text;
+          if (onChunk) {
+            try {
+              onChunk(update.content.text);
+            } catch (err) {
+              log.warn(`onChunk callback failed: ${(err as Error).message}`);
+            }
+          }
           this.streamDirty = true;
           if (this.streaming) this._scheduleStreamFlush();
         }

@@ -138,8 +138,8 @@ const { BridgeBot } = await import('../src/bot.js');
 
 type BotOverrides = Partial<ConstructorParameters<typeof BridgeBot>[0]>;
 
-function createBot(overrides: BotOverrides = {}) {
-  const acp = createMockAcp();
+function createBot(overrides: BotOverrides = {}, acpOverride?: MockAcp) {
+  const acp = acpOverride ?? createMockAcp();
   const bot = new BridgeBot({
     acp: acp as unknown as AcpClient,
     transport: mockT,
@@ -148,6 +148,26 @@ function createBot(overrides: BotOverrides = {}) {
     ...overrides,
   });
   return { bot, acp };
+}
+
+function attachSharedTurnLock(acp: MockAcp): void {
+  let held = false;
+  const waiters: Array<() => void> = [];
+  (acp as unknown as { acquireTurn: () => Promise<() => void> }).acquireTurn = () =>
+    new Promise((resolve) => {
+      const grant = () => {
+        held = true;
+        let released = false;
+        resolve(() => {
+          if (released) return;
+          released = true;
+          held = false;
+          waiters.shift()?.();
+        });
+      };
+      if (!held && waiters.length === 0) grant();
+      else waiters.push(grant);
+    });
 }
 
 describe('BridgeBot', () => {
@@ -3291,6 +3311,253 @@ describe('interactive UI (buttons)', () => {
       '⏰ Jobs · tap to manage',
       expect.objectContaining({ keyboard: expect.anything() })
     );
+  });
+});
+
+describe('headless prompts (no chatId)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.useFakeTimers();
+    mockT.capabilities.buttons = false;
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('processes prompts without chatId and propagates onComplete and onChunk', async () => {
+    const { bot, acp } = createBot();
+    await bot.start();
+    acp._pushUpdate({
+      kind: 'update',
+      update: {
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text: 'Hello ' },
+      },
+    });
+    acp._pushUpdate({
+      kind: 'update',
+      update: {
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text: 'world' },
+      },
+    });
+    const onComplete = vi.fn();
+    const onChunk = vi.fn();
+    await bot.enqueuePrompt('headless task', undefined, undefined, onComplete, 'http', onChunk);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(acp.prompt).toHaveBeenCalledWith('headless task');
+    expect(onChunk).toHaveBeenNthCalledWith(1, 'Hello ');
+    expect(onChunk).toHaveBeenNthCalledWith(2, 'world');
+    expect(onComplete).toHaveBeenCalledWith('Hello world', undefined);
+    expect(mockT.send).not.toHaveBeenCalled();
+    expect(mockT.typing).not.toHaveBeenCalled();
+  });
+
+  it('treats slash-prefixed headless prompts as agent input, not bridge commands', async () => {
+    const onCommand = vi.fn(async () => true);
+    const { bot, acp } = createBot({ onCommand });
+    await bot.start();
+    const onComplete = vi.fn();
+    await bot.enqueuePrompt('/help', undefined, undefined, onComplete, 'http');
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(onCommand).not.toHaveBeenCalled();
+    expect(acp.prompt).toHaveBeenCalledWith('/help');
+    expect(onComplete).toHaveBeenCalledWith('', undefined);
+    expect(mockT.send).not.toHaveBeenCalled();
+  });
+
+  it('does not attempt channel delivery when a headless prompt fails', async () => {
+    const { bot, acp } = createBot();
+    await bot.start();
+    acp.prompt.mockRejectedValueOnce(new Error('boom'));
+    const onComplete = vi.fn();
+    await bot.enqueuePrompt('boom', undefined, undefined, onComplete, 'http');
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(onComplete).toHaveBeenCalledWith('', 'boom');
+    expect(mockT.send).not.toHaveBeenCalled();
+  });
+});
+
+describe('queue cancellation callbacks', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.useFakeTimers();
+    mockT.capabilities.buttons = false;
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function blockNextTurn(acp: MockAcp) {
+    let release: ((v: MockAcpUpdate) => void) | undefined;
+    acp.nextUpdate.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+        })
+    );
+    return () => release?.({ kind: 'stop', stopReason: 'end_turn' });
+  }
+
+  it('/queue rm resolves the removed prompt callback with cancelled', async () => {
+    const { bot, acp } = createBot();
+    await bot.start();
+    const unblock = blockNextTurn(acp);
+    const firstDone = vi.fn();
+    const queuedDone = vi.fn();
+    await bot.enqueuePrompt('first', 123, undefined, firstDone);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(bot.busy).toBe(true);
+    await bot.enqueuePrompt('queued', 123, undefined, queuedDone);
+    expect(bot.queue.length).toBe(1);
+    await onMessage({ chat: { id: 123 }, text: '/queue rm 1' });
+    expect(queuedDone).toHaveBeenCalledWith('', 'cancelled');
+    expect(bot.queue.length).toBe(0);
+    unblock();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(firstDone).toHaveBeenCalledWith('', undefined);
+  });
+
+  it('/queue clear resolves all queued callbacks with queue cleared', async () => {
+    const { bot, acp } = createBot();
+    await bot.start();
+    const unblock = blockNextTurn(acp);
+    const firstDone = vi.fn();
+    const q1 = vi.fn();
+    const q2 = vi.fn();
+    await bot.enqueuePrompt('first', 123, undefined, firstDone);
+    await vi.advanceTimersByTimeAsync(0);
+    await bot.enqueuePrompt('q1', 123, undefined, q1);
+    await bot.enqueuePrompt('q2', 123, undefined, q2);
+    expect(bot.queue.length).toBe(2);
+    await onMessage({ chat: { id: 123 }, text: '/queue clear' });
+    expect(q1).toHaveBeenCalledWith('', 'queue cleared');
+    expect(q2).toHaveBeenCalledWith('', 'queue cleared');
+    expect(bot.queue.length).toBe(0);
+    unblock();
+    await vi.advanceTimersByTimeAsync(1000);
+  });
+
+  it('/stop while busy resolves queued callbacks with cancelled', async () => {
+    const { bot, acp } = createBot();
+    await bot.start();
+    const unblock = blockNextTurn(acp);
+    const firstDone = vi.fn();
+    const queuedDone = vi.fn();
+    await bot.enqueuePrompt('first', 123, undefined, firstDone);
+    await vi.advanceTimersByTimeAsync(0);
+    await bot.enqueuePrompt('queued', 123, undefined, queuedDone);
+    await onMessage({ chat: { id: 123 }, text: '/stop' });
+    expect(queuedDone).toHaveBeenCalledWith('', 'cancelled');
+    expect(bot.queue.length).toBe(0);
+    unblock();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(firstDone).toHaveBeenCalledWith('', undefined);
+  });
+});
+
+describe('shared turn lock and activity state', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.useFakeTimers();
+    mockT.capabilities.buttons = false;
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('hasActivePrompt reflects only an active turn', async () => {
+    const { bot, acp } = createBot();
+    await bot.start();
+    expect(bot.hasActivePrompt()).toBe(false);
+    let release: ((v: MockAcpUpdate) => void) | undefined;
+    acp.nextUpdate.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+        })
+    );
+    const done = vi.fn();
+    await bot.enqueuePrompt('work', 123, undefined, done);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(bot.hasActivePrompt()).toBe(true);
+    release?.({ kind: 'stop', stopReason: 'end_turn' });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(done).toHaveBeenCalledWith('', undefined);
+    expect(bot.hasActivePrompt()).toBe(false);
+  });
+
+  it('serializes turns across two bots sharing one ACP client', async () => {
+    const acp = createMockAcp();
+    attachSharedTurnLock(acp);
+    const { bot: botA } = createBot({}, acp);
+    const { bot: botB } = createBot({}, acp);
+    await botA.start();
+    await botB.start();
+    const order: string[] = [];
+    let active = 0;
+    let maxActive = 0;
+    acp.prompt.mockImplementation(async (payload: unknown) => {
+      active++;
+      maxActive = Math.max(maxActive, active);
+      order.push(`start:${String(payload)}`);
+      await new Promise((r) => setTimeout(r, 10));
+      order.push(`end:${String(payload)}`);
+      active--;
+    });
+    acp.nextUpdate.mockImplementation(async () => ({ kind: 'stop', stopReason: 'end_turn' }));
+    const aDone = vi.fn();
+    const bDone = vi.fn();
+    await botA.enqueuePrompt('A', 123, undefined, aDone);
+    await botB.enqueuePrompt('B', 123, undefined, bDone);
+    // Waiting for the shared turn must not look like an active prompt.
+    expect(botA.hasActivePrompt()).toBe(true);
+    expect(botB.hasActivePrompt()).toBe(false);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(order).toEqual(['start:A', 'end:A', 'start:B', 'end:B']);
+    expect(maxActive).toBe(1);
+    expect(aDone).toHaveBeenCalledWith('', undefined);
+    expect(bDone).toHaveBeenCalledWith('', undefined);
+  });
+
+  it('/stop on a bot waiting for the shared turn cancels its queue and frees the lock', async () => {
+    const acp = createMockAcp();
+    attachSharedTurnLock(acp);
+    const { bot: botA } = createBot({}, acp);
+    const { bot: botB } = createBot({}, acp);
+    await botA.start();
+    await botB.start();
+    let releaseA: ((v: MockAcpUpdate) => void) | undefined;
+    acp.nextUpdate.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          releaseA = resolve;
+        })
+    );
+    const aDone = vi.fn();
+    const bDone = vi.fn();
+    await botA.enqueuePrompt('long A', 123, undefined, aDone);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(botA.hasActivePrompt()).toBe(true);
+    await botB.enqueuePrompt('queued B', 123, undefined, bDone);
+    expect(botB.queue.length).toBe(1);
+    expect(botB.hasActivePrompt()).toBe(false);
+
+    await botB.enqueuePrompt('/stop', 123);
+    expect(bDone).toHaveBeenCalledWith('', 'cancelled');
+    expect(botB.queue.length).toBe(0);
+
+    releaseA?.({ kind: 'stop', stopReason: 'end_turn' });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(aDone).toHaveBeenCalledWith('', undefined);
+    expect(acp.prompt).not.toHaveBeenCalledWith('queued B');
+
+    // Lock was released cleanly — both bots can run again.
+    acp.nextUpdate.mockImplementation(async () => ({ kind: 'stop', stopReason: 'end_turn' }));
+    const again = vi.fn();
+    await botB.enqueuePrompt('after', 123, undefined, again);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(again).toHaveBeenCalledWith('', undefined);
   });
 });
 

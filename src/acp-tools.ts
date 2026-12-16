@@ -118,7 +118,9 @@ server.registerTool(
       every: z
         .string()
         .optional()
-        .describe('Human interval: "30m", "1h", "6h", "1d", "1w" (even divisors only)'),
+        .describe(
+          'Human interval: "30m", "1h", "6h", "1d", "1w" (cron-expressible intervals only; multi-day intervals need "expr")'
+        ),
       expr: z
         .string()
         .optional()

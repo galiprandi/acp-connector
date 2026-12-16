@@ -22,6 +22,8 @@ function createServer(overrides: Partial<HttpServerOptions> = {}) {
     port: 0,
     enqueue: enqueue as unknown as EnqueueFn,
     getHealth: getHealth as unknown as GetHealthFn,
+    // Deterministic public DNS for callbackUrl hostnames (no network).
+    callbackLookup: async () => ['93.184.216.34'],
     ...overrides,
   });
   return { server: server as unknown as TestableHttpServer, enqueue, getHealth };
@@ -303,25 +305,41 @@ describe('HttpServer security tests', () => {
     expect(res.status).toBe(200);
   });
 
-  it('rate limit with auth still counts unauthorized requests', async () => {
+  it('rate limit does not count unauthorized requests', async () => {
     const { server, enqueue } = createServer({ rateLimit: 2, authToken: 'secret' });
     await server.start();
     cleanup.push(() => server.stop());
-    // 2 unauthorized requests
-    await fetchServer(server, 'POST', '/prompt', { text: 'hi' });
-    await fetchServer(server, 'POST', '/prompt', { text: 'hi' });
-    // 3rd request — even with correct auth — should be rate limited
-    const res = await fetchServer(
+    // Unauthorized requests are rejected before consuming rate-limit budget.
+    for (let i = 0; i < 5; i++) {
+      const res = await fetchServer(server, 'POST', '/prompt', { text: 'hi' });
+      expect(res.status).toBe(401);
+    }
+    // Authorized requests still get the full budget.
+    const ok1 = await fetchServer(
       server,
       'POST',
       '/prompt',
       { text: 'hi' },
-      {
-        Authorization: 'Bearer secret',
-      }
+      { Authorization: 'Bearer secret' }
     );
-    expect(res.status).toBe(429);
-    expect(enqueue).not.toHaveBeenCalled();
+    expect(ok1.status).toBe(200);
+    const ok2 = await fetchServer(
+      server,
+      'POST',
+      '/prompt',
+      { text: 'hi' },
+      { Authorization: 'Bearer secret' }
+    );
+    expect(ok2.status).toBe(200);
+    const blocked = await fetchServer(
+      server,
+      'POST',
+      '/prompt',
+      { text: 'hi' },
+      { Authorization: 'Bearer secret' }
+    );
+    expect(blocked.status).toBe(429);
+    expect(enqueue).toHaveBeenCalledTimes(2);
   });
 
   // Integration: combined features
@@ -554,6 +572,168 @@ describe('HttpServer security tests', () => {
     });
     expect(res.status).toBe(200);
     expect(enqueue).toHaveBeenCalledOnce();
+  });
+
+  it('callbackAllow matching is case-insensitive and ignores trailing dots', async () => {
+    const { server, enqueue } = createServer({
+      callbackAllow: ['Example.COM'],
+    });
+    await server.start();
+    cleanup.push(() => server.stop());
+    const res = await fetchServer(server, 'POST', '/prompt', {
+      text: 'hi',
+      callbackUrl: 'https://example.com./hook',
+    });
+    expect(res.status).toBe(200);
+    expect(enqueue).toHaveBeenCalledOnce();
+  });
+
+  it('rejects callbackUrl to private, link-local, reserved and IPv6 special addresses', async () => {
+    const { server, enqueue } = createServer();
+    await server.start();
+    cleanup.push(() => server.stop());
+    const urls = [
+      'http://169.254.169.254/latest/meta-data',
+      'http://10.0.0.1/hook',
+      'http://172.16.5.4/hook',
+      'http://192.168.1.1/hook',
+      'http://100.64.0.1/hook',
+      'http://0.0.0.0/hook',
+      'http://[::]/hook',
+      'http://[::ffff:127.0.0.1]/hook',
+      'http://[::ffff:10.0.0.1]/hook',
+      'http://[fc00::1]/hook',
+      'http://[fe80::1]/hook',
+      'http://[2001:db8::1]/hook',
+      'http://[64:ff9b::7f00:1]/hook',
+      // Non-canonical IPv4 forms normalized by URL to 127.0.0.1
+      'http://2130706433/hook',
+      'http://0x7f000001/hook',
+      'http://127.1/hook',
+    ];
+    for (const callbackUrl of urls) {
+      const res = await fetchServer(server, 'POST', '/prompt', { text: 'hi', callbackUrl });
+      expect(res.status, callbackUrl).toBe(400);
+      expect(res.body.error, callbackUrl).toBe('callbackUrl rejected');
+    }
+    expect(enqueue).not.toHaveBeenCalled();
+  });
+
+  it('rejects localhost aliases and subdomains', async () => {
+    const { server, enqueue } = createServer();
+    await server.start();
+    cleanup.push(() => server.stop());
+    for (const host of ['localhost.', 'foo.localhost', 'a.b.localhost']) {
+      const res = await fetchServer(server, 'POST', '/prompt', {
+        text: 'hi',
+        callbackUrl: `http://${host}:9999/hook`,
+      });
+      expect(res.status, host).toBe(400);
+    }
+    expect(enqueue).not.toHaveBeenCalled();
+  });
+
+  it('rejects callbackUrl hostnames that resolve to private addresses', async () => {
+    for (const addresses of [['10.0.0.7'], ['93.184.216.34', '127.0.0.1'], ['::1']]) {
+      const { server, enqueue } = createServer({
+        callbackLookup: async () => addresses,
+      });
+      await server.start();
+      cleanup.push(() => server.stop());
+      const res = await fetchServer(server, 'POST', '/prompt', {
+        text: 'hi',
+        callbackUrl: 'https://internal.example/hook',
+      });
+      expect(res.status, addresses.join(',')).toBe(400);
+      expect(enqueue).not.toHaveBeenCalled();
+    }
+  });
+
+  it('rejects callbackUrl hostnames when DNS resolution fails', async () => {
+    const { server, enqueue } = createServer({
+      callbackLookup: async () => {
+        throw new Error('ENOTFOUND');
+      },
+    });
+    await server.start();
+    cleanup.push(() => server.stop());
+    const res = await fetchServer(server, 'POST', '/prompt', {
+      text: 'hi',
+      callbackUrl: 'https://missing.example/hook',
+    });
+    expect(res.status).toBe(400);
+    expect(enqueue).not.toHaveBeenCalled();
+  });
+
+  it('resolves normalized hostnames and allows hostnames resolving to public IPs', async () => {
+    const lookup = vi.fn(async () => ['93.184.216.34']);
+    const { server, enqueue } = createServer({ callbackLookup: lookup });
+    await server.start();
+    cleanup.push(() => server.stop());
+    const res = await fetchServer(server, 'POST', '/prompt', {
+      text: 'hi',
+      callbackUrl: 'https://Example.COM./hook',
+    });
+    expect(res.status).toBe(200);
+    expect(enqueue).toHaveBeenCalledOnce();
+    expect(lookup).toHaveBeenCalledWith('example.com');
+  });
+
+  it('callback fetch uses manual redirects and a timeout', async () => {
+    const { server, enqueue } = createServer();
+    await server.start();
+    cleanup.push(() => server.stop());
+    const res = await fetchServer(server, 'POST', '/prompt', {
+      text: 'hi',
+      callbackUrl: 'https://example.com/hook',
+    });
+    expect(res.status).toBe(200);
+    const onComplete = enqueue.mock.calls[0][3] as (response: string, error?: string) => void;
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(new Response('ok', { status: 200 }));
+    try {
+      onComplete('agent response');
+      await vi.waitFor(() =>
+        expect(fetchSpy).toHaveBeenCalledWith(
+          'https://example.com/hook',
+          expect.objectContaining({
+            method: 'POST',
+            redirect: 'manual',
+            signal: expect.any(AbortSignal),
+          })
+        )
+      );
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('revalidates the callbackUrl destination before delivering (DNS rebinding)', async () => {
+    const answers = [['93.184.216.34'], ['127.0.0.1']];
+    let calls = 0;
+    const { server, enqueue } = createServer({
+      callbackLookup: async () => answers[Math.min(calls++, answers.length - 1)],
+    });
+    await server.start();
+    cleanup.push(() => server.stop());
+    const res = await fetchServer(server, 'POST', '/prompt', {
+      text: 'hi',
+      callbackUrl: 'https://rebind.example/hook',
+    });
+    expect(res.status).toBe(200);
+    const onComplete = enqueue.mock.calls[0][3] as (response: string, error?: string) => void;
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(new Response('ok', { status: 200 }));
+    try {
+      onComplete('agent response');
+      await vi.waitFor(() => expect(calls).toBe(2));
+      await new Promise((r) => setTimeout(r, 20));
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 
   it('returns a generic error when prompt handling fails internally', async () => {

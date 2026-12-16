@@ -340,8 +340,8 @@ describe('AcpClient edge cases', () => {
     expect(client.sessionId).toBe('fresh-session');
   });
 
-  // 19. loadSession disposes old session before switching
-  it('loadSession disposes old session before switching', async () => {
+  // 19. loadSession disposes old session after switching
+  it('loadSession disposes old session after switching', async () => {
     mockCtx.request.mockImplementation(async (method: string) => {
       if (method === 'initialize') {
         return {
@@ -368,5 +368,68 @@ describe('AcpClient edge cases', () => {
     await client.loadSession('switched-session');
     expect(mockSession.dispose).toHaveBeenCalled();
     expect(client.sessionId).toBe('switched-session');
+  });
+
+  // 20. Failed newSession keeps the previous usable session
+  it('newSession keeps the active session when session/new fails', async () => {
+    const client = new AcpClient({ agentCmd: 'acp-agent serve' });
+    await client.start();
+    const before = client.sessionId;
+    mockCtx.buildSession.mockReturnValueOnce({
+      start: vi.fn(async () => {
+        throw new Error('session/new failed');
+      }),
+    });
+    await expect(client.newSession()).rejects.toThrow('session/new failed');
+    expect(client.sessionId).toBe(before);
+    expect(mockSession.dispose).not.toHaveBeenCalled();
+    await client.prompt('still alive');
+    expect(mockSession.prompt).toHaveBeenCalledWith('still alive');
+  });
+
+  // 21. Failed loadSession keeps the previous usable session
+  it('loadSession keeps the active session when session/load fails', async () => {
+    mockCtx.request.mockImplementation(async (method: string) => {
+      if (method === 'initialize') {
+        return { protocolVersion: 1, agentCapabilities: { loadSession: true } };
+      }
+      if (method === 'session/load') throw new Error('session not found');
+      return {};
+    });
+    const client = new AcpClient({ agentCmd: 'acp-agent serve' });
+    await client.start();
+    const before = client.sessionId;
+    await expect(client.loadSession('missing-session')).rejects.toThrow('session not found');
+    expect(client.sessionId).toBe(before);
+    expect(mockCtx.attachSession).not.toHaveBeenCalled();
+    expect(mockSession.dispose).not.toHaveBeenCalled();
+    await client.prompt('still alive');
+    expect(mockSession.prompt).toHaveBeenCalledWith('still alive');
+  });
+
+  // 22. Shared turn lock is FIFO and release is idempotent
+  it('acquireTurn grants waiters in FIFO order and release is idempotent', async () => {
+    const client = new AcpClient({ agentCmd: 'acp-agent serve' });
+    const order: number[] = [];
+    const release1 = await client.acquireTurn();
+    const p2 = client.acquireTurn().then((release) => {
+      order.push(2);
+      return release;
+    });
+    const p3 = client.acquireTurn().then((release) => {
+      order.push(3);
+      return release;
+    });
+    await Promise.resolve();
+    expect(order).toEqual([]);
+    release1();
+    release1(); // double release must not grant the next waiter early
+    const release2 = await p2;
+    expect(order).toEqual([2]);
+    release2();
+    release2();
+    const release3 = await p3;
+    expect(order).toEqual([2, 3]);
+    release3();
   });
 });

@@ -114,6 +114,7 @@
 - returns parse error for malformed JSON-RPC bodies
 
 ## Module: AcpClient edge cases
+- acquireTurn grants waiters in FIFO order and release is idempotent
 - default permission handling with no options array returns cancelled
 - default permission handling with options but no allow option returns cancelled
 - default-approves permission when no handler is set and allow option exists
@@ -123,8 +124,10 @@
 - handles agent closing stdin unexpectedly without crashing
 - listSessions before start throws
 - loadSession before start throws
-- loadSession disposes old session before switching
+- loadSession disposes old session after switching
+- loadSession keeps the active session when session/load fails
 - newSession before start throws
+- newSession keeps the active session when session/new fails
 - newSession with sessionConfig uses config-based builder
 - nextUpdate() after kill() does not hang or crash
 - prompt() before start() throws a clear error
@@ -433,6 +436,21 @@
 - tapping a picker value sets it and edits the message to the confirmation
 - unauthorized users in groups cannot tap ui buttons
 
+## Module: headless prompts (no chatId)
+- does not attempt channel delivery when a headless prompt fails
+- processes prompts without chatId and propagates onComplete and onChunk
+- treats slash-prefixed headless prompts as agent input, not bridge commands
+
+## Module: queue cancellation callbacks
+- /queue clear resolves all queued callbacks with queue cleared
+- /queue rm resolves the removed prompt callback with cancelled
+- /stop while busy resolves queued callbacks with cancelled
+
+## Module: shared turn lock and activity state
+- /stop on a bot waiting for the shared turn cancels its queue and frees the lock
+- hasActivePrompt reflects only an active turn
+- serializes turns across two bots sharing one ACP client
+
 ## Module: /stop transient drafts
 - falls back to a message when the draft send fails
 - stop requested rides the native draft when the platform has one
@@ -464,6 +482,8 @@
 - drops a /prompt chatId missing from the platform allowlist
 - exits with error when ACP fails to start
 - exits with error when no config found
+- forwards A2A chunks to a single target bot
+- forwards onChunk for HTTP prompts when provided
 - health overall status degrades when a platform is retrying polling
 - health overall status is error when polling is unlatched or auth-fatal
 - health reports agent alive with pid and ok status while the process runs
@@ -475,6 +495,8 @@
 - polling error outranks a dead agent in the overall status
 - preserves Discord Snowflake channel IDs for job allowedChatIds
 - refuses to start when http is enabled on a non-loopback host without an auth token
+- routes a /prompt with an allowed chatId only to the owning platform
+- routes a /prompt without chatId to a single bot (never broadcasts)
 - routes job delivery only to the owning platform bot, never broadcast
 - routes job sendMessage only to the owning platform bot
 - routes permission to the bot with an active prompt (Discord), not the first bot (TG)
@@ -625,6 +647,8 @@
 - allows callbackUrl to public hosts and rejects loopback only when not listed
 - allows callbackUrl when the host is listed in callbackAllow
 - auth + query params + forward headers all work together
+- callback fetch uses manual redirects and a timeout
+- callbackAllow matching is case-insensitive and ignores trailing dots
 - error responses include error field
 - handles JSON array body as raw prompt
 - handles JSON null body as raw prompt
@@ -638,19 +662,25 @@
 - handles no content type
 - handles text/plain content type
 - rate limit counts all requests including /health
+- rate limit does not count unauthorized requests
 - rate limit resets after entries expire
-- rate limit with auth still counts unauthorized requests
 - raw body + query params + auth all work together
 - rejects Basic auth scheme even with correct token
+- rejects callbackUrl hostnames that resolve to private addresses
+- rejects callbackUrl hostnames when DNS resolution fails
 - rejects callbackUrl pointing to loopback
 - rejects callbackUrl to localhost and 127.x
+- rejects callbackUrl to private, link-local, reserved and IPv6 special addresses
 - rejects empty bearer token
+- rejects localhost aliases and subdomains
 - rejects lowercase bearer scheme
 - rejects malformed and non-http callbackUrl schemes
 - rejects path traversal in URL
 - rejects token with extra spaces
 - rejects very long token (DoS attempt)
+- resolves normalized hostnames and allows hostnames resolving to public IPs
 - returns a generic error when prompt handling fails internally
+- revalidates the callbackUrl destination before delivering (DNS rebinding)
 
 ## Module: HttpServer
 - GET /health returns 200 when degraded only by self-healing polling retries
@@ -676,7 +706,7 @@
 
 ## Module: everyToCron
 - converts human intervals to cron
-- rejects non-divisor intervals
+- rejects non-divisor intervals and multi-day intervals
 
 ## Module: parseWhenTime
 - parses ISO datetimes with explicit zone
@@ -736,6 +766,7 @@
 - ignores non-/jobs commands
 - lists jobs with numbers and kind icons
 - rejects manual without a name and unparseable schedules
+- rejects multi-day intervals that cron cannot express exactly
 - requires a fresh /jobs list for numeric refs
 - resolves naive absolute times only with a configured timezone
 - runs jobs by number (cached list) and by name
@@ -771,6 +802,9 @@
 - resolves onComplete with the error when the agent fails
 - runs commands for operator sources (http/cron/routine) but never for a2a content
 - serializes prompts — second waits for the first
+- serializes turns across two bots sharing one ACP client
+- stop resolves queued callbacks with queue cleared
+- stop while waiting for the shared turn frees the lock and resolves queued callbacks
 
 ## Module: MediaHandler
 - adds caption as text block

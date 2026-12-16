@@ -114,8 +114,26 @@ interface MockHttpServer {
 interface MockHttpOptions {
   authToken?: string | null;
   callbackAllow?: string[];
-  enqueue: (text: string, chatId?: number | string, blocks?: unknown, onComplete?: unknown) => void;
+  enqueue: (
+    text: string,
+    chatId?: number | string,
+    blocks?: unknown,
+    onComplete?: unknown,
+    onChunk?: (chunk: string) => void
+  ) => void;
 }
+
+interface MockA2aServerOptions {
+  enqueue: (
+    text: string,
+    chatId?: number | string,
+    blocks?: unknown,
+    onComplete?: unknown,
+    onChunk?: (chunk: string) => void
+  ) => void;
+}
+
+let lastA2aServerArgs: MockA2aServerOptions | null = null;
 
 const mockHttpServer: MockHttpServer = {
   start: vi.fn(),
@@ -272,6 +290,53 @@ vi.mock('../src/http.js', () => ({
   },
 }));
 
+vi.mock('../src/a2a.ts', () => ({
+  A2aServer: class MockA2aServer {
+    start = vi.fn(async () => {});
+    stop = vi.fn();
+    cardUrl = () => 'http://127.0.0.1:7741/.well-known/agent-card.json';
+    constructor(opts: MockA2aServerOptions) {
+      lastA2aServerArgs = opts;
+    }
+  },
+  signBody: vi.fn(() => 'sig'),
+}));
+vi.mock('../src/a2a-manager.ts', () => ({
+  A2aManager: class MockA2aManager {
+    reply = null;
+    handleCommand = vi.fn(async () => false);
+    handleJoinRequest = vi.fn();
+    handleConfirm = vi.fn();
+    notifyDiscovered = vi.fn(async () => {});
+    refreshPeerCard = vi.fn(async () => {});
+    announceToRegistry = vi.fn(async () => {});
+    remindPending = vi.fn(async () => {});
+  },
+}));
+vi.mock('../src/discovery.ts', () => ({
+  DiscoveryService: class MockDiscoveryService {
+    start = vi.fn(async () => {});
+    stop = vi.fn();
+    discover = vi.fn(async () => []);
+  },
+}));
+vi.mock('../src/network.ts', () => ({
+  AuditLog: class MockAuditLog {
+    write = vi.fn();
+  },
+  NetworkStore: class MockNetworkStore {
+    role = 'peer';
+    listPeers() {
+      return [];
+    }
+    getPeer() {
+      return undefined;
+    }
+    upsertPeer() {}
+    save() {}
+  },
+}));
+
 const { run } = await import('../src/bridge.js');
 
 describe('bridge', () => {
@@ -285,6 +350,7 @@ describe('bridge', () => {
     mockConfig = null;
     lastJobManagerArgs = null;
     lastHttpServerArgs = null;
+    lastA2aServerArgs = null;
     lastBotOpts = null;
     intervalSpy = vi.spyOn(global, 'setInterval').mockImplementation(() => 0);
     onSpy = vi.spyOn(process, 'on').mockImplementation(() => process);
@@ -613,6 +679,100 @@ describe('bridge', () => {
     const enqueue = lastHttpServerArgs?.enqueue;
     enqueue?.('hello', 123, undefined, undefined);
     expect(mockBot.enqueuePrompt).toHaveBeenCalledWith('hello', 123, undefined, undefined, 'http');
+  });
+
+  it('routes a /prompt without chatId to a single bot (never broadcasts)', async () => {
+    mockConfig = {
+      agentCmd: 'acp-agent serve',
+      platforms: {
+        telegram: { token: 'tg-token', allowedChatIds: [123] },
+        discord: { token: 'dc-token', allowedChannelIds: ['123456789012345678'] },
+      },
+      http: { enabled: true, auth: { token: 't' } },
+    };
+    await run();
+    mockBot.enqueuePrompt.mockClear();
+    mockDiscordBot.enqueuePrompt.mockClear();
+    lastHttpServerArgs?.enqueue('hello', undefined, undefined, undefined);
+    expect(mockBot.enqueuePrompt).toHaveBeenCalledTimes(1);
+    expect(mockDiscordBot.enqueuePrompt).not.toHaveBeenCalled();
+    expect(mockBot.enqueuePrompt).toHaveBeenCalledWith(
+      'hello',
+      undefined,
+      undefined,
+      undefined,
+      'http'
+    );
+  });
+
+  it('routes a /prompt with an allowed chatId only to the owning platform', async () => {
+    mockConfig = {
+      agentCmd: 'acp-agent serve',
+      platforms: {
+        telegram: { token: 'tg-token', allowedChatIds: [123] },
+        discord: { token: 'dc-token', allowedChannelIds: ['123456789012345678'] },
+      },
+      http: { enabled: true, auth: { token: 't' } },
+    };
+    await run();
+    mockBot.enqueuePrompt.mockClear();
+    mockDiscordBot.enqueuePrompt.mockClear();
+    lastHttpServerArgs?.enqueue('hello', 123, undefined, undefined);
+    expect(mockBot.enqueuePrompt).toHaveBeenCalledTimes(1);
+    expect(mockDiscordBot.enqueuePrompt).not.toHaveBeenCalled();
+    expect(mockBot.enqueuePrompt).toHaveBeenCalledWith('hello', 123, undefined, undefined, 'http');
+  });
+
+  it('forwards onChunk for HTTP prompts when provided', async () => {
+    mockConfig = {
+      ...validConfig,
+      http: { enabled: true, auth: { token: 't' } },
+    };
+    await run();
+    const onChunk = vi.fn();
+    lastHttpServerArgs?.enqueue('hello', 123, undefined, undefined, onChunk);
+    expect(mockBot.enqueuePrompt).toHaveBeenCalledWith(
+      'hello',
+      123,
+      undefined,
+      undefined,
+      'http',
+      onChunk
+    );
+  });
+
+  it('forwards A2A chunks to a single target bot', async () => {
+    mockConfig = {
+      ...validConfig,
+      a2a: {
+        enabled: true,
+        card: { name: 'test-agent', description: 'test' },
+        secure: false,
+      },
+    };
+    await run();
+    expect(lastA2aServerArgs?.enqueue).toBeTypeOf('function');
+    const onComplete = vi.fn();
+    const onChunk = vi.fn();
+    lastA2aServerArgs?.enqueue('remote task', 'peer-chat', undefined, onComplete, onChunk);
+    expect(mockBot.enqueuePrompt).toHaveBeenCalledTimes(1);
+    expect(mockBot.enqueuePrompt).toHaveBeenCalledWith(
+      'remote task',
+      'peer-chat',
+      undefined,
+      onComplete,
+      'a2a',
+      onChunk
+    );
+    mockBot.enqueuePrompt.mockClear();
+    lastA2aServerArgs?.enqueue('remote task', 'peer-chat', undefined, onComplete);
+    expect(mockBot.enqueuePrompt).toHaveBeenCalledWith(
+      'remote task',
+      'peer-chat',
+      undefined,
+      onComplete,
+      'a2a'
+    );
   });
 
   it('injects BRIDGE_PLATFORMS into the acp-tools MCP env for conditional tool registration', async () => {

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AcpClient } from '../../../src/acp-client.js';
 import { type AgentSpec, selectedAgents } from './agents.js';
-import { type AgentRuntime, bootAgent, shutdownAgent } from './harness.js';
+import { type AgentRuntime, bootAgent, CHAT_ID, MatrixBot, shutdownAgent } from './harness.js';
 
 /**
  * E2E agent matrix — runs the real bridge command surface against real
@@ -182,9 +182,25 @@ describe.skipIf(!RUN)('e2e agent matrix', () => {
         for (let i = 0; i < 200 && !bot.busy; i++) await new Promise((r) => setTimeout(r, 100));
         expect(bot.busy).toBe(true);
 
+        // Queue a second prompt behind the running turn — /stop must cancel
+        // it and resolve its callback instead of dropping it silently.
+        let queuedFinished = false;
+        let queuedError: string | undefined;
+        await bot.enqueuePrompt(
+          'Reply with exactly: SHOULD_NOT_RUN',
+          CHAT_ID,
+          undefined,
+          (_response, error) => {
+            queuedFinished = true;
+            queuedError = error;
+          }
+        );
+
         // cmd() drains captured messages — read the command's own output.
         const stopOut = await bot.cmd('/stop');
         expect(stopOut.map((m) => m.text ?? '').join('\n')).toContain('Stop requested');
+        expect(queuedFinished).toBe(true);
+        expect(queuedError).toBe('cancelled');
 
         // However it ends (cooperative cancel or escalation), the turn
         // must settle, confirm the stop, and free the queue.
@@ -198,6 +214,82 @@ describe.skipIf(!RUN)('e2e agent matrix', () => {
 
         const res = await bot.prompt('Reply with exactly: MATRIX_OK', 90_000);
         expect(res).toContain('MATRIX_OK');
+      }, 240_000);
+
+      it('failed loadSession preserves the active session and the bot still answers', async (ctx) => {
+        const c = cell(spec.id);
+        if (!c.rt) return ctx.skip();
+        const acp = c.rt.acp;
+        const before = acp.sessionId;
+        await expect(acp.loadSession('matrix-missing-session-probe')).rejects.toThrow();
+        expect(acp.sessionId).toBe(before);
+        if (!c.rt.promptCapable) return;
+        const res = await c.rt.bot.prompt('Reply with exactly: MATRIX_OK', 90_000);
+        expect(res).toContain('MATRIX_OK');
+      }, 120_000);
+
+      it('serializes headless prompts across bots sharing the ACP session', async (ctx) => {
+        const c = cell(spec.id);
+        if (!c.rt) return ctx.skip();
+        if (!c.rt.promptCapable) return ctx.skip();
+        const acp = c.rt.acp;
+        const botA = c.rt.bot;
+        const botB = new MatrixBot(acp, spec.agentCmd);
+        const originalPrompt = acp.prompt.bind(acp);
+        let active = 0;
+        let maxActive = 0;
+        acp.prompt = async (payload) => {
+          active++;
+          if (active > maxActive) maxActive = active;
+          try {
+            return await originalPrompt(payload);
+          } finally {
+            active--;
+          }
+        };
+        const runHeadless = (bot: MatrixBot, text: string) =>
+          new Promise<{ response: string; error?: string; chunks: string[] }>((resolve, reject) => {
+            const chunks: string[] = [];
+            const timer = setTimeout(
+              () => reject(new Error(`headless prompt timeout: ${text}`)),
+              120_000
+            );
+            void bot.enqueuePrompt(
+              text,
+              undefined,
+              undefined,
+              (response, error) => {
+                clearTimeout(timer);
+                resolve({ response, error, chunks });
+              },
+              'http',
+              (chunk) => chunks.push(chunk)
+            );
+          });
+        try {
+          const historyABefore = botA.history.length;
+          const historyBBefore = botB.history.length;
+          const [resA, resB] = await Promise.all([
+            runHeadless(botA, 'Reply with exactly: LOCK_A'),
+            runHeadless(botB, 'Reply with exactly: LOCK_B'),
+          ]);
+          // The shared turn lock must prevent concurrent prompts and
+          // cross-delivered updates across bots sharing one ACP session.
+          expect(maxActive).toBe(1);
+          expect(resA.error).toBeUndefined();
+          expect(resB.error).toBeUndefined();
+          expect(resA.response).toContain('LOCK_A');
+          expect(resB.response).toContain('LOCK_B');
+          expect(resA.chunks.join('')).toContain('LOCK_A');
+          expect(resB.chunks.join('')).toContain('LOCK_B');
+          // Headless prompts have no chat surface — no outbound messages.
+          expect(botA.history.slice(historyABefore)).toHaveLength(0);
+          expect(botB.history.slice(historyBBefore)).toHaveLength(0);
+        } finally {
+          acp.prompt = originalPrompt;
+          botB.stop();
+          rmSync(botB.stateDir, { recursive: true, force: true });
+        }
       }, 240_000);
 
       it('/help lists the unified command surface', async (ctx) => {
@@ -230,6 +322,23 @@ describe.skipIf(!RUN)('e2e agent matrix', () => {
         expect(rm.map((m) => m.text ?? '').join('\n').length).toBeGreaterThan(0);
         const after = await c.rt.bot.cmd('/jobs');
         expect(after.map((m) => m.text ?? '').join('\n')).not.toContain(name);
+      }, 60_000);
+
+      it('/jobs add rejects multi-day intervals and accepts cron-expressible ones', async (ctx) => {
+        const c = cell(spec.id);
+        if (!c.rt) return ctx.skip();
+        const bot = c.rt.bot;
+        const bad = await bot.cmd('/jobs add every 3d matrix multi-day probe');
+        const badText = bad.map((m) => m.text ?? '').join('\n');
+        expect(badText).toContain('Cannot express');
+        expect(bot.jobs.list().some((j) => j.prompt === 'matrix multi-day probe')).toBe(false);
+
+        const name = `mx-every-${spec.id}-${Date.now() % 100000}`;
+        const good = await bot.cmd(`/jobs add as ${name} every 1h matrix hourly probe`);
+        expect(good.map((m) => m.text ?? '').join('\n')).not.toContain('Cannot express');
+        const created = bot.jobs.list().find((j) => j.name === name);
+        expect(created?.trigger).toEqual({ kind: 'cron', expr: '0 */1 * * *' });
+        if (created) bot.jobs.remove(created.id);
       }, 60_000);
 
       it('/jobs once job is listed with a fire time', async (ctx) => {

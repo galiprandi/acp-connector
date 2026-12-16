@@ -23,6 +23,8 @@ interface QueueItem {
 export class LoopbackBot implements PlatformBot {
   private queue: QueueItem[] = [];
   private busy = false;
+  /** True while the queue loop owns (or is waiting for) the shared turn. */
+  private _queueActive = false;
   private webhooks: WebhookEmitter | null = null;
   private onCommand: ((text: string, chatId: number | string) => Promise<boolean>) | null = null;
 
@@ -33,7 +35,14 @@ export class LoopbackBot implements PlatformBot {
   }
 
   stop(): void {
-    this.queue = [];
+    const items = this.queue.splice(0);
+    for (const item of items) {
+      try {
+        item.onComplete?.('', 'queue cleared');
+      } catch (err) {
+        log.warn(`[loopback] onComplete for cancelled prompt failed: ${(err as Error).message}`);
+      }
+    }
   }
 
   async enqueuePrompt(
@@ -93,77 +102,99 @@ export class LoopbackBot implements PlatformBot {
   }
 
   private async _process(): Promise<void> {
-    if (this.busy || this.queue.length === 0) return;
-    const item = this.queue.shift() as QueueItem;
-    this.busy = true;
-
-    let buffer = '';
-    let errorMsg: string | undefined;
-    const startedAtMs = Date.now();
-    this.webhooks?.emit(
-      'prompt.started',
-      { text: item.text },
-      { platform: 'loopback', sessionId: this.acp.sessionId ?? undefined, source: item.source }
-    );
+    if (this._queueActive || this.queue.length === 0) return;
+    this._queueActive = true;
+    let releaseTurn: (() => void) | undefined;
     try {
-      // biome-ignore lint/suspicious/noExplicitAny: SDK update types are dynamic
-      const processChunk = (update: any) => {
-        if (update?.sessionUpdate === 'agent_message_chunk' && update.content?.type === 'text') {
-          buffer += update.content.text;
-          item.onChunk?.(update.content.text);
-        } else if (update?.sessionUpdate === 'agent_message') {
-          const content = Array.isArray(update.content) ? update.content : [update.content];
-          buffer = content
-            .filter((c: { type?: string }) => c?.type === 'text')
-            .map((c: { text?: string }) => c.text ?? '')
-            .join('');
-        }
-      };
-      // Same concurrency rule as BaseBot: session/prompt resolves at turn
-      // end, so updates must be drained while it is in flight.
-      let drainActive = true;
-      // biome-ignore lint/suspicious/noExplicitAny: SDK update types are dynamic
-      const drain = (async (): Promise<any> => {
-        for (;;) {
-          // biome-ignore lint/suspicious/noExplicitAny: SDK update types are dynamic
-          const m: any = await this.acp.nextUpdate();
-          if (!drainActive) return null;
-          if (!m) {
-            await new Promise((r) => setImmediate(r));
-            continue;
-          }
-          if (m.kind === 'stop') return m;
-          if (m.update) processChunk(m.update);
-        }
-      })();
-      drain.catch(() => {}); // rejection surfaces through the race below
-      const promptPromise = this.acp.prompt(item.blocks ?? item.text);
-      promptPromise.catch(() => {}); // rejection surfaces through the race below
-      try {
-        await Promise.race([drain, promptPromise.then(() => drain)]);
-        await promptPromise;
-      } finally {
-        drainActive = false;
+      const acquireTurn = (this.acp as unknown as { acquireTurn?: () => Promise<() => void> })
+        .acquireTurn;
+      if (typeof acquireTurn === 'function') {
+        releaseTurn = await acquireTurn.call(this.acp);
       }
-    } catch (err) {
-      errorMsg = (err as Error).message;
-      log.error(`[loopback] prompt failed: ${errorMsg}`);
-      this.webhooks?.emit(
-        'prompt.error',
-        { text: item.text, error: errorMsg, durationMs: Date.now() - startedAtMs },
-        { platform: 'loopback', sessionId: this.acp.sessionId ?? undefined, source: item.source }
-      );
-    }
+      // The queue may have been cleared while waiting for the shared turn.
+      if (this.queue.length === 0) return;
+      const item = this.queue.shift() as QueueItem;
+      this.busy = true;
 
-    if (!errorMsg) {
+      let buffer = '';
+      let errorMsg: string | undefined;
+      const startedAtMs = Date.now();
       this.webhooks?.emit(
-        'prompt.completed',
-        { text: item.text, response: buffer, durationMs: Date.now() - startedAtMs },
+        'prompt.started',
+        { text: item.text },
         { platform: 'loopback', sessionId: this.acp.sessionId ?? undefined, source: item.source }
       );
+      try {
+        // biome-ignore lint/suspicious/noExplicitAny: SDK update types are dynamic
+        const processChunk = (update: any) => {
+          if (update?.sessionUpdate === 'agent_message_chunk' && update.content?.type === 'text') {
+            buffer += update.content.text;
+            item.onChunk?.(update.content.text);
+          } else if (update?.sessionUpdate === 'agent_message') {
+            const content = Array.isArray(update.content) ? update.content : [update.content];
+            buffer = content
+              .filter((c: { type?: string }) => c?.type === 'text')
+              .map((c: { text?: string }) => c.text ?? '')
+              .join('');
+          }
+        };
+        // Same concurrency rule as BaseBot: session/prompt resolves at turn
+        // end, so updates must be drained while it is in flight.
+        let drainActive = true;
+        // biome-ignore lint/suspicious/noExplicitAny: SDK update types are dynamic
+        const drain = (async (): Promise<any> => {
+          for (;;) {
+            // biome-ignore lint/suspicious/noExplicitAny: SDK update types are dynamic
+            const m: any = await this.acp.nextUpdate();
+            if (!drainActive) return null;
+            if (!m) {
+              await new Promise((r) => setImmediate(r));
+              continue;
+            }
+            if (m.kind === 'stop') return m;
+            if (m.update) processChunk(m.update);
+          }
+        })();
+        drain.catch(() => {}); // rejection surfaces through the race below
+        const promptPromise = this.acp.prompt(item.blocks ?? item.text);
+        promptPromise.catch(() => {}); // rejection surfaces through the race below
+        try {
+          await Promise.race([drain, promptPromise.then(() => drain)]);
+          await promptPromise;
+        } finally {
+          drainActive = false;
+        }
+      } catch (err) {
+        errorMsg = (err as Error).message;
+        log.error(`[loopback] prompt failed: ${errorMsg}`);
+        this.webhooks?.emit(
+          'prompt.error',
+          { text: item.text, error: errorMsg, durationMs: Date.now() - startedAtMs },
+          { platform: 'loopback', sessionId: this.acp.sessionId ?? undefined, source: item.source }
+        );
+      }
+
+      if (!errorMsg) {
+        this.webhooks?.emit(
+          'prompt.completed',
+          { text: item.text, response: buffer, durationMs: Date.now() - startedAtMs },
+          { platform: 'loopback', sessionId: this.acp.sessionId ?? undefined, source: item.source }
+        );
+      }
+      try {
+        item.onComplete?.(buffer, errorMsg);
+      } catch (err) {
+        log.warn(`[loopback] onComplete failed: ${(err as Error).message}`);
+      }
+    } finally {
+      this.busy = false;
+      try {
+        releaseTurn?.();
+      } catch {
+        // release is idempotent/best-effort
+      }
+      this._queueActive = false;
+      if (this.queue.length > 0) void this._process();
     }
-    item.onComplete?.(buffer, errorMsg);
-    this.busy = false;
-    void this._process();
   }
 }

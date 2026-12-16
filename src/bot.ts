@@ -43,7 +43,8 @@ export interface PlatformBot {
     chatId?: number | string,
     blocks?: ContentBlock[],
     onComplete?: (response: string, error?: string) => void,
-    source?: PromptSource
+    source?: PromptSource,
+    onChunk?: (chunk: string) => void
   ): Promise<void>;
   sendMessage(
     chatId: number | string,

@@ -68,16 +68,20 @@ describe('everyToCron', () => {
     expect(everyToCron('30m')).toBe('*/30 * * * *');
     expect(everyToCron('1h')).toBe('0 */1 * * *');
     expect(everyToCron('6h')).toBe('0 */6 * * *');
-    expect(everyToCron('1d')).toBe('0 0 */1 * *');
+    expect(everyToCron('1d')).toBe('0 0 * * *');
     expect(everyToCron('1w')).toBe('0 0 * * 0');
     expect(everyToCron('2 hours')).toBe('0 */2 * * *');
   });
 
-  it('rejects non-divisor intervals', () => {
+  it('rejects non-divisor intervals and multi-day intervals', () => {
     expect(everyToCron('45m')).toBeNull();
     expect(everyToCron('5h')).toBeNull();
     expect(everyToCron('2w')).toBeNull();
     expect(everyToCron('banana')).toBeNull();
+    // cron day-of-month steps reset at month boundaries, so */n for n>1
+    // would drift (e.g. every 3d firing Feb 28 -> Mar 1) — reject instead.
+    expect(everyToCron('3d')).toBeNull();
+    expect(everyToCron('7 days')).toBeNull();
   });
 });
 
@@ -483,6 +487,13 @@ describe('/jobs command', () => {
     await m.handleCommand('/jobs add every 1h check logs', 12345);
     const job = m.list()[0];
     expect(job?.trigger).toEqual({ kind: 'cron', expr: '0 */1 * * *' });
+  });
+
+  it('rejects multi-day intervals that cron cannot express exactly', async () => {
+    const m = makeManager();
+    await m.handleCommand('/jobs add every 3d check logs', 12345);
+    expect(m.list()).toHaveLength(0);
+    expect(messages.at(-1)?.text).toContain('Cannot express');
   });
 
   it('adds a raw cron job: /jobs add 0 9 * * 1-5 standup', async () => {

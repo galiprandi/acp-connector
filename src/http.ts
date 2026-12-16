@@ -1,6 +1,8 @@
 import { timingSafeEqual } from 'node:crypto';
+import { lookup as dnsLookup } from 'node:dns/promises';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import { createServer } from 'node:http';
+import { isIP } from 'node:net';
 import type { ContentBlock } from '@agentclientprotocol/sdk';
 import { log } from './logger.js';
 
@@ -14,6 +16,124 @@ export function isLoopbackHost(host: string): boolean {
     .toLowerCase()
     .replace(/^\[|\]$/g, '');
   return bare === '::1' || bare === 'localhost' || bare.startsWith('127.');
+}
+
+function normalizeHost(host: string): string {
+  return host.trim().toLowerCase().replace(/^\[/, '').replace(/\]$/, '').replace(/\.+$/, '');
+}
+
+function parseIPv4(input: string): number[] | null {
+  const parts = input.split('.');
+  if (parts.length !== 4) return null;
+  const out: number[] = [];
+  for (const part of parts) {
+    if (!/^\d{1,3}$/.test(part)) return null;
+    const n = Number(part);
+    if (n > 255) return null;
+    out.push(n);
+  }
+  return out;
+}
+
+function parseIPv6(input: string): number[] | null {
+  let host = input.toLowerCase().split('%')[0];
+  // Embedded dotted-quad tail (e.g. ::ffff:127.0.0.1) -> two hextets.
+  const tailStart = host.lastIndexOf(':');
+  if (tailStart !== -1 && host.slice(tailStart + 1).includes('.')) {
+    const ipv4 = parseIPv4(host.slice(tailStart + 1));
+    if (!ipv4) return null;
+    const hi = ((ipv4[0] << 8) | ipv4[1]).toString(16);
+    const lo = ((ipv4[2] << 8) | ipv4[3]).toString(16);
+    host = `${host.slice(0, tailStart + 1)}${hi}:${lo}`;
+  }
+  const parseHextet = (part: string): number | null => {
+    if (!/^[0-9a-f]{1,4}$/.test(part)) return null;
+    return Number.parseInt(part, 16);
+  };
+  let hextets: Array<number | null>;
+  const doubleColon = host.indexOf('::');
+  if (doubleColon !== -1) {
+    if (host.indexOf('::', doubleColon + 2) !== -1) return null;
+    const left = host.slice(0, doubleColon);
+    const right = host.slice(doubleColon + 2);
+    const head = left ? left.split(':') : [];
+    const tail = right ? right.split(':') : [];
+    const missing = 8 - head.length - tail.length;
+    if (missing < 1) return null;
+    hextets = [
+      ...head.map(parseHextet),
+      ...Array.from({ length: missing }, () => 0),
+      ...tail.map(parseHextet),
+    ];
+  } else {
+    const parts = host.split(':');
+    if (parts.length !== 8) return null;
+    hextets = parts.map(parseHextet);
+  }
+  if (hextets.some((h) => h === null)) return null;
+  return hextets as number[];
+}
+
+function isBlockedIPv4(p: number[]): boolean {
+  const [a, b, c] = p;
+  if (a === 0 || a === 10 || a === 127 || a >= 224) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT 100.64/10
+  if (a === 169 && b === 254) return true; // link-local
+  if (a === 172 && b >= 16 && b <= 31) return true; // private 172.16/12
+  if (192 === a && b === 168) return true; // private 192.168/16
+  if (a === 192 && b === 0 && (c === 0 || c === 2)) return true; // IETF / TEST-NET-1
+  if (a === 192 && b === 88 && c === 99) return true; // 6to4 relay
+  if (a === 198 && (b === 18 || b === 19)) return true; // benchmark
+  if (a === 198 && b === 51 && c === 100) return true; // TEST-NET-2
+  if (a === 203 && b === 0 && c === 113) return true; // TEST-NET-3
+  return false;
+}
+
+function isBlockedIPv6(h: number[]): boolean {
+  // ::, ::1 and IPv4-compatible ::a.b.c.d
+  if (h.slice(0, 5).every((x) => x === 0)) {
+    if (h[5] === 0xffff) {
+      return isBlockedIPv4([h[6] >> 8, h[6] & 0xff, h[7] >> 8, h[7] & 0xff]);
+    }
+    return true;
+  }
+  // IPv4-translated ::ffff:0:a.b.c.d
+  if (h.slice(0, 4).every((x) => x === 0) && h[4] === 0xffff && h[5] === 0) return true;
+  if ((h[0] & 0xfe00) === 0xfc00) return true; // unique local fc00::/7
+  if ((h[0] & 0xffc0) === 0xfe80) return true; // link-local fe80::/10
+  if ((h[0] & 0xffc0) === 0xfec0) return true; // site-local fec0::/10
+  if ((h[0] & 0xff00) === 0xff00) return true; // multicast ff00::/8
+  if (h[0] === 0x2001 && h[1] === 0x0db8) return true; // documentation
+  if (h[0] === 0x2001 && h[1] === 0x0000) return true; // Teredo
+  if (h[0] === 0x2002) return true; // 6to4
+  if (h[0] === 0x0064 && h[1] === 0xff9b) return true; // NAT64 64:ff9b::/96
+  if (h[0] === 0x0100 && h.slice(1, 4).every((x) => x === 0)) return true; // discard 100::/64
+  return false;
+}
+
+/** True for non-global/private/reserved IPv4 and IPv6 literals. */
+function isBlockedIp(host: string): boolean {
+  const bare = host.split('%')[0].toLowerCase();
+  const version = isIP(bare);
+  if (version === 4) {
+    const parsed = parseIPv4(bare);
+    return parsed === null || isBlockedIPv4(parsed);
+  }
+  if (version === 6) {
+    const parsed = parseIPv6(bare);
+    return parsed === null || isBlockedIPv6(parsed);
+  }
+  return false;
+}
+
+function isBlockedHostname(host: string): boolean {
+  const bare = normalizeHost(host);
+  return bare === 'localhost' || bare.endsWith('.localhost');
+}
+
+async function defaultCallbackLookup(hostname: string): Promise<string[]> {
+  const entries = await dnsLookup(hostname, { all: true, verbatim: true });
+  return entries.map((e) => e.address);
 }
 
 const DEFAULT_MAX_BODY = 1024 * 1024; // 1MB
@@ -73,6 +193,8 @@ export interface HttpServerOptions {
    * loopback/private hosts are rejected by default (SSRF guard).
    */
   callbackAllow?: string[];
+  /** Injectable DNS resolver for callbackUrl hostnames (tests/offline). */
+  callbackLookup?: (hostname: string) => Promise<string[]>;
   /** `(text, chatId?) => void` — enqueue a prompt. */
   enqueue: EnqueueFn;
   /** `() => HealthStatus` — provide health info. */
@@ -98,6 +220,7 @@ export class HttpServer {
   maxBodySize: number;
   rateLimit: number;
   callbackAllow: string[];
+  callbackLookup: (hostname: string) => Promise<string[]>;
   enqueue: EnqueueFn;
   getHealth: GetHealthFn;
   private _server: Server | null = null;
@@ -115,6 +238,7 @@ export class HttpServer {
     maxBodySize = DEFAULT_MAX_BODY,
     rateLimit = DEFAULT_RATE_LIMIT,
     callbackAllow = [],
+    callbackLookup = defaultCallbackLookup,
     enqueue,
     getHealth = null,
   }: HttpServerOptions) {
@@ -126,6 +250,7 @@ export class HttpServer {
     this.maxBodySize = maxBodySize;
     this.rateLimit = rateLimit;
     this.callbackAllow = callbackAllow;
+    this.callbackLookup = callbackLookup;
     this.enqueue = enqueue;
     this.getHealth = getHealth || (() => ({ status: 'ok' }));
   }
@@ -137,19 +262,21 @@ export class HttpServer {
       res.setHeader('Content-Type', 'application/json');
 
       try {
-        // Rate limit check
-        if (this._isRateLimited()) {
-          res.writeHead(429);
-          res.end(JSON.stringify({ error: 'rate limit exceeded' }));
-          return;
-        }
-
-        // Auth check — fail closed: with no token configured, the compare
-        // accepts unauthenticated local clients (deprecated loopback setup,
+        // Auth check first — unauthorized requests must not consume the
+        // rate-limit budget (otherwise anyone can lock out the operator).
+        // Fail closed: with no token configured, the compare accepts
+        // unauthenticated local clients (deprecated loopback setup,
         // warned about at startup); with a token, every request is verified.
         if (!this._checkAuth(req)) {
           res.writeHead(401);
           res.end(JSON.stringify({ error: 'unauthorized' }));
+          return;
+        }
+
+        // Rate limit check (global bucket, includes /health)
+        if (this._isRateLimited()) {
+          res.writeHead(429);
+          res.end(JSON.stringify({ error: 'rate limit exceeded' }));
           return;
         }
 
@@ -266,8 +393,9 @@ export class HttpServer {
       }
 
       // SSRF guard: reject callbackUrl targets that are not well-formed
-      // http(s) URLs pointing off the loopback interface.
-      if (callbackUrl && !this._isCallbackAllowed(callbackUrl)) {
+      // http(s) URLs or that point at loopback/private/reserved addresses
+      // (including hostnames resolving to them).
+      if (callbackUrl && !(await this._isCallbackAllowedAsync(callbackUrl))) {
         res.writeHead(400);
         res.end(JSON.stringify({ error: 'callbackUrl rejected' }));
         return;
@@ -305,14 +433,28 @@ export class HttpServer {
       // Build onComplete callback if callbackUrl provided
       let onComplete: OnCompleteFn | undefined;
       if (callbackUrl) {
+        const target = callbackUrl;
         onComplete = (response: string, error?: string) => {
-          fetch(callbackUrl, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ response, error: error || null }),
-          }).catch((err: unknown) => {
-            log.error(`Webhook callback failed: ${(err as Error).message}`);
-          });
+          void (async () => {
+            // Revalidate right before delivery: the hostname may have been
+            // re-pointed at a private address since the request was accepted
+            // (DNS rebinding).
+            if (!(await this._isCallbackAllowedAsync(target))) {
+              log.warn('Webhook callback skipped: callbackUrl no longer allowed');
+              return;
+            }
+            try {
+              await fetch(target, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ response, error: error || null }),
+                redirect: 'manual',
+                signal: AbortSignal.timeout(10_000),
+              });
+            } catch (err) {
+              log.error(`Webhook callback failed: ${(err as Error).message}`);
+            }
+          })();
         };
       }
 
@@ -340,22 +482,60 @@ export class HttpServer {
     return a.length === b.length && timingSafeEqual(a, b);
   }
 
-  /**
-   * SSRF guard for `callbackUrl`: the agent's response is POSTed there, so
-   * only well-formed http(s) URLs to non-loopback hosts pass. Hostnames in
-   * `callbackAllow` are permitted even when loopback/private.
-   */
-  _isCallbackAllowed(callbackUrl: string): boolean {
+  _parseCallbackUrl(callbackUrl: string): URL | null {
     let url: URL;
     try {
       url = new URL(callbackUrl);
     } catch {
+      return null;
+    }
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+    return url;
+  }
+
+  _isCallbackAllowlisted(host: string): boolean {
+    const normalized = normalizeHost(host);
+    return this.callbackAllow.some((h) => normalizeHost(h) === normalized);
+  }
+
+  /**
+   * Synchronous SSRF guard for `callbackUrl`: validates scheme/syntax,
+   * hostname shape, literal IP ranges and the allowlist. Hostnames that
+   * need DNS resolution are checked in `_isCallbackAllowedAsync`.
+   */
+  _isCallbackAllowed(callbackUrl: string): boolean {
+    const url = this._parseCallbackUrl(callbackUrl);
+    if (!url) return false;
+    const host = normalizeHost(url.hostname);
+    if (this._isCallbackAllowlisted(host)) return true;
+    if (isBlockedHostname(host)) return false;
+    if (isIP(host) !== 0) return !isBlockedIp(host);
+    return true;
+  }
+
+  /**
+   * Full SSRF guard: runs the synchronous checks, then resolves hostnames
+   * and rejects when any resolved address is loopback/private/reserved or
+   * DNS fails. `callbackAllow` entries bypass DNS checks by design.
+   */
+  async _isCallbackAllowedAsync(callbackUrl: string): Promise<boolean> {
+    const url = this._parseCallbackUrl(callbackUrl);
+    if (!url) return false;
+    const host = normalizeHost(url.hostname);
+    if (this._isCallbackAllowlisted(host)) return true;
+    if (isBlockedHostname(host)) return false;
+    if (isIP(host) !== 0) return !isBlockedIp(host);
+    let addresses: string[];
+    try {
+      addresses = await this.callbackLookup(host);
+    } catch {
       return false;
     }
-    if (url.protocol !== 'http:' && url.protocol !== 'https:') return false;
-    const host = url.hostname.toLowerCase();
-    if (this.callbackAllow.includes(host)) return true;
-    return !isLoopbackHost(host);
+    if (!Array.isArray(addresses) || addresses.length === 0) return false;
+    return addresses.every((addr) => {
+      const bare = normalizeHost(addr).split('%')[0];
+      return isIP(bare) !== 0 && !isBlockedIp(bare);
+    });
   }
 
   _isRateLimited(): boolean {
