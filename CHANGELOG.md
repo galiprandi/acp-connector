@@ -5,6 +5,17 @@ All notable changes to acp-connector will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.34.1] - 2026-12-17
+
+### Fixed
+- **Headless prompts without a `chatId` are no longer silently discarded** — `POST /prompt` and A2A `message/send`/`stream` answered `200 ok` but never executed the prompt nor called the callback when no chat was addressable, contradicting the documented contract and leaking pending promises. They now execute end-to-end without delivery. With multiple platforms configured, HTTP/A2A prompts also routed through every bot: foreign bots answered `chat not in allowlist` into the wrong callback — routing now picks exactly one owning bot, and `onChunk` finally propagates to the A2A stream instead of being dropped
+- **`/stop`, `/queue clear` and `/queue rm` settle the callbacks they cancel** — queued items were discarded without invoking their `onComplete`, hanging every pending A2A/HTTP promise. All queue-discard paths now resolve callbacks with the cancellation reason
+- **A failed `/sessions new` or `/sessions <id>` no longer bricks the bridge** — the active session was disposed *before* the replacement existed, so any failure (missing session id, agent error) left the bridge with no usable session until restart. The new session is fully established first and only then is the old one disposed
+- **Two bots sharing one ACP session can no longer interleave prompts** — the per-bot queue serialized each bot independently, but both drove the same `session/prompt`, risking interleaved updates and permission prompts routed to the wrong chat. A FIFO turn lock in the ACP client now serializes the shared session across bots, and permissions go to the bot that owns the active turn
+- **`callbackUrl` SSRF guard is actually a guard** — only `localhost`/`127.*`/`::1` were blocked, so `169.254.169.254` (cloud metadata), RFC1918, CGNAT, `0.0.0.0`, IPv4-mapped and other private targets were happily accepted, redirects were followed and there was no timeout. Delivery now validates IP literals and DNS resolution against private/loopback/link-local/reserved ranges, rejects redirects (`redirect: manual`), enforces a 10s timeout and revalidates immediately before delivery to close the DNS-rebinding window
+- **Unauthenticated requests no longer burn the rate-limit budget** — the global rate limiter ran before authentication, so a single unauthenticated client could lock out legitimate operators (401 first, then 429 for everyone). Auth is checked first and `/health` has its own bucket
+- **`every 3d`-style intervals no longer drift at month end** — N-day intervals compiled to cron day-of-month patterns (`0 0 */3 * *`), which fire early or on consecutive days across month boundaries. Multi-day intervals are now rejected with a clear error (use cron `expr` for exact control); `every 1d` compiles to `0 0 * * *` as expected
+
 ## [0.34.0] - 2026-12-14
 
 ### Added
