@@ -181,7 +181,7 @@ describe('e2e: acp-tools MCP via fake agent', () => {
       s,
       sink.received,
       sink.url,
-      'call acp-tools.send_file {"path":"/etc/hostname"}'
+      'call acp-tools.send_file {"path":"/etc/passwd"}'
     );
     expect(outside.error).toBeNull();
     expect(outside.response).toContain('outside allowed');

@@ -328,7 +328,7 @@ describe('messaging api', () => {
       const outside = await fetch(`${url}/file/send`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ path: '/etc/hostname' }),
+        body: JSON.stringify({ path: '/etc/passwd' }),
       });
       const outsideJson = (await outside.json()) as { ok: boolean; error: string };
       expect(outsideJson.ok).toBe(false);
